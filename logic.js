@@ -103,7 +103,7 @@ export function dayOverview(hours, tz, now, count = 3) {
     for (const h of hs) cells[+new Date(h.t * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', timeZone: tz }).slice(0, 2)] = h.level;
     const day = hs.filter((h) => h.isDay), best = ['ok', 'unknown', 'caution', 'no'].find((l) => (day.length ? day : hs).some((h) => h.level === l));
     const rain = hs.map((h) => h.precip).filter(Number.isFinite), window = flightWindows(hs).sort((a, b) => b.end - b.start - (a.end - a.start))[0];
-    return { t: hs[0].t, cells, best, window, temp: ends('temp'), gust: ends('gust')?.[1] ?? null, wind: ends('wind')?.[1] ?? null, rain: rain.length ? rain.reduce((a, b) => a + b, 0) : null, complete: cells.every(Boolean) };
+    return { t: hs[0].t, hours: hs, cells, best, window, temp: ends('temp'), gust: ends('gust')?.[1] ?? null, wind: ends('wind')?.[1] ?? null, rain: rain.length ? rain.reduce((a, b) => a + b, 0) : null, complete: cells.every(Boolean) };
   });
 }
 export function parseKp(json) {

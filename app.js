@@ -7,7 +7,7 @@ const el = (tag, text, cls) => { const e = document.createElement(tag); if (text
 const WORD = { ok: 'Good', caution: 'Caution', no: "Don't fly", unknown: 'Incomplete' };
 const COL = { no: '#ff4f5e', caution: '#ffb547' };
 const store = { get: (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
-let spot = null, run = 0, state = {}, pick = 0;
+let spot = null, run = 0, state = {}, pick = 0, day = 0; // day 0 = the next 24 hours, 1 to 3 = that calendar day
 const opts = () => ({ plus: $('plus').checked, unit: $('unit').value, country: state.country });
 
 const map = L.map('map', { scrollWheelZoom: false }).setView([25, 12], 2);
@@ -25,12 +25,12 @@ function reasons(id, list, okText) {
 const shape = (geometry, level, text) => { const n = el('span', text); L.geoJSON(geometry, { style: { color: COL[level], weight: 2, fillOpacity: 0.14 } }).bindTooltip(n, { sticky: true }).addTo(overlay); };
 
 const nameOf = (c) => { try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(c); } catch { return c; } };
-const day = (t) => new Date(t).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
+const dateText = (t) => new Date(t).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
 
 async function check(lat, lon, name, zoom = true, acc, force, tz) {
   lat = +lat.toFixed(5); lon = +lon.toFixed(5);
   const id = ++run; spot = { lat, lon, name, tz, at: Date.now() };
-  state = { wx: null, air: [], sources: [], pending: true, country: null, official: new Set(), needs: null }; pick = 0;
+  state = { wx: null, air: [], sources: [], pending: true, country: null, official: new Set(), needs: null }; pick = day = 0;
   const live = () => id === run;
   overlay.clearLayers(); me.setLatLng([lat, lon]).addTo(map); if (zoom) map.setView([lat, lon], 13);
   $('place').textContent = `${name}${acc ? `, accurate to ${Math.round(acc)} m` : ''}`;
@@ -81,8 +81,8 @@ async function check(lat, lon, name, zoom = true, acc, force, tz) {
       const near = zonesNear(pack.zones, p), age = Date.now() - pack.zonesAt;
       for (const z of near) { shape(z.geometry, z.level, z.text); }
       const hit = new Map(near.filter((z) => inGeometry(p, z.geometry)).map((z) => [z.level + z.text, { level: z.level, text: z.text }])); add(...hit.values());
-      if (age < 30 * 864e5) state.official.add(c); else add({ level: 'unknown', text: `Official zones on this device are from ${day(pack.zonesAt)}. Update them under Countries` });
-      state.sources.push({ label: `Official zones, ${nameOf(c)}, saved ${day(pack.zonesAt)}`, ok: true });
+      if (age < 30 * 864e5) state.official.add(c); else add({ level: 'unknown', text: `Official zones on this device are from ${dateText(pack.zonesAt)}. Update them under Countries` });
+      state.sources.push({ label: `Official zones, ${nameOf(c)}, saved ${dateText(pack.zonesAt)}`, ok: true });
     }
     const officialP = c ? official(c) : null;
     if (pack) {
@@ -133,7 +133,7 @@ const pt = (r, h) => { const a = (h / 24) * 2 * Math.PI - Math.PI / 2; return [2
 const arc = (r, a, b) => `M${pt(r, a)}A${r} ${r} 0 ${b - a > 12 ? 1 : 0} 1 ${pt(r, b)}`;
 const R0 = 136, RL = 180, LIMIT = 10.7; // inner radius, radius of the limit ring, m/s
 function clock(t, tz) { const [h, m] = new Date(t * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: tz }).split(':').map(Number); return h + m / 60; }
-function drawDial(hs, wx, n) {
+function drawDial(hs, wx, n, sr, ss) {
   const g = (k, a, body) => { const e = document.createElementNS('http://www.w3.org/2000/svg', k); for (const x in a) e.setAttribute(x, a[x]); if (body != null) e.textContent = body; return e; }, out = [], top = [];
   const val = (h) => (Number.isFinite(h?.gust) ? h.gust : h?.wind);
   out.push(g('circle', { class: 'face', cx: 200, cy: 200, r: R0 - 6 }), g('circle', { class: 'limit', cx: 200, cy: 200, r: RL }), g('circle', { class: 'rim', cx: 200, cy: 200, r: 92 }));
@@ -148,7 +148,6 @@ function drawDial(hs, wx, n) {
     if (on) { const [x, y] = pt(124, i + 0.5).split(' '); top.push(g('path', { class: 'pick', d: wedge(R0 - 2, 198) }), g('path', { class: 'tab', d: wedge(113, R0 - 1) }), g('text', { class: 'tabtext', x, y }, String(i).padStart(2, '0'))); }
     if (k >= 0) { const hit = g('path', { class: 'hit', d: `M${pt(R0 - 20, i)}L${pt(199, i)}A199 199 0 0 1 ${pt(199, i + 1)}L${pt(R0 - 20, i + 1)}Z` }); hit.append(g('title', {}, `${String(i).padStart(2, '0')}:00 ${WORD[lv]}`)); hit.onclick = () => { pick = k; render(); }; out.push(hit); }
   }
-  const sr = wx?.daily?.sunrise?.[0], ss = wx?.daily?.sunset?.[0];
   if (sr && ss && clock(ss, wx.tz) > clock(sr, wx.tz)) out.push(g('path', { class: 'day', d: arc(92, clock(sr, wx.tz), clock(ss, wx.tz)) }));
   const has = Number.isFinite(n?.gust), v = val(n), t = Number.isFinite(v) ? speed(v, $('unit').value).split(' ') : null;
   out.push(g('text', { class: 'lab', x: 200, y: 150 }, n && !has ? 'Wind' : 'Gusts'), g('text', { class: 'big', x: 200, y: 200 }, t ? t[0] : '--'), g('text', { class: 'lab', x: 200, y: 246 }, t ? t[1] : spot && state.wx == null ? 'Scanning' : 'No data'));
@@ -156,20 +155,25 @@ function drawDial(hs, wx, n) {
   $('dial').replaceChildren(...out.filter((e) => !e.matches('.hit')), ...top, ...out.filter((e) => e.matches('.hit')));
 }
 
-function drawDays(wx, o, T) {
-  const days = dayOverview(wx.all.map((h) => ({ ...h, level: assessWeather(h, o).level })), wx.tz, Date.now() / 1000);
+function openDay(i) { // start at the day's best period, or else at its first least-bad daylight hour
+  const d = i ? state.days[i - 1] : null, at = d ? d.hours.findIndex((h) => (d.window ? h.t === d.window.start : h.isDay && h.level === d.best)) : 0;
+  day = i; pick = Math.max(0, at); render();
+  $('hero').scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
+  $(i ? 'back' : 'hour').focus({ preventScroll: true });
+}
+function drawDays(wx, o, T, days) {
   const TEXT = { unknown: 'Not confirmed', caution: 'Only with caution', no: "Don't fly" };
   const rows = days.map((d, i) => {
-    const row = el('li'), top = el('div', null, 'top'), name = el('b', i ? new Date(d.t * 1000).toLocaleDateString('en-GB', { weekday: 'long', timeZone: wx.tz }) : 'Tomorrow');
+    const row = el('li'), btn = el('button', null, 'dayrow'), top = el('span', null, 'top'), name = el('b', i ? new Date(d.t * 1000).toLocaleDateString('en-GB', { weekday: 'long', timeZone: wx.tz }) : 'Tomorrow');
     name.append(el('small', new Date(d.t * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: wx.tz })));
     top.append(name, el('span', d.window ? `Best ${T(d.window.start)}–${T(d.window.end)}` : TEXT[d.best], 'verdict ' + d.best));
     const facts = [d.temp && `${Math.round(d.temp[0])} to ${Math.round(d.temp[1])} °C`, d.gust != null ? `Gusts to ${speed(d.gust, o.unit)}` : d.wind != null && `Wind to ${speed(d.wind, o.unit)}`, d.rain != null && (d.rain >= 0.1 ? `Rain ${d.rain.toFixed(1)} mm` : 'Dry'), !d.complete && 'Part of the day only'].filter(Boolean);
-    const info = el('p', null, 'facts'); info.append(...facts.map((f) => el('span', f)));
-    const strip = el('div', null, 'strip'); strip.setAttribute('aria-hidden', 'true'); strip.append(...d.cells.map((l) => el('i', null, l || 'none')));
-    row.append(top, info, strip); return row;
+    const info = el('span', null, 'facts'); info.append(...facts.map((f) => el('span', f)));
+    const strip = el('span', null, 'strip'); strip.setAttribute('aria-hidden', 'true'); strip.append(...d.cells.map((l) => el('i', null, l || 'none')));
+    btn.type = 'button'; btn.setAttribute('aria-pressed', day === i + 1); btn.onclick = () => openDay(i + 1); btn.append(top, info, strip); row.append(btn); return row;
   });
   const list = el('ol'), scale = el('div', null, 'dayscale'); list.append(...rows); scale.setAttribute('aria-hidden', 'true'); scale.append(...['00:00', '06:00', '12:00', '18:00', '24:00'].map((t) => el('span', t)));
-  $('days').hidden = !rows.length; $('days').replaceChildren(el('h2', `Next ${rows.length === 1 ? 'day' : rows.length + ' days'}`), list, scale);
+  $('days').hidden = !rows.length; $('days').replaceChildren(el('h2', `Next ${rows.length === 1 ? 'day' : rows.length + ' days'}`), el('p', 'Tap a day to see it hour by hour.', 'small'), list, scale);
 }
 function render() {
   const o = opts(), { wx, pending, air, sources } = state;
@@ -177,13 +181,19 @@ function render() {
   $('hour').disabled = !wx;
   if (wx) {
     const T = (t) => new Date(t * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: wx.tz });
-    const hs = wx.hours.map((h, i) => ({ ...h, ...assessWeather(i ? h : { ...wx.now, t: h.t }, o) })), n = pick ? wx.hours[pick] : wx.now;
-    when = pick ? T(n.t) : ''; $('hour').max = hs.length - 1; $('hour').value = pick; $('hour').setAttribute('aria-valuetext', when || 'Now');
-    const zone = wx.tz === 'UTC' ? ' UTC' : '', date = (t) => new Date(t * 1000).toLocaleDateString('en-CA', { timeZone: wx.tz }), nowT = Date.now() / 1000;
+    const nowT = Date.now() / 1000, date = (t) => new Date(t * 1000).toLocaleDateString('en-CA', { timeZone: wx.tz });
+    const days = state.days = dayOverview(wx.all.map((h) => ({ ...h, level: assessWeather(h, o).level })), wx.tz, nowT);
+    if (day > days.length) day = pick = 0;
+    const shown = day ? days[day - 1].hours : wx.hours, live = !day && !pick, n = live ? wx.now : shown[pick];
+    const hs = shown.map((h, i) => ({ ...h, ...assessWeather(i || day ? h : { ...wx.now, t: h.t }, o) }));
+    const dayName = (t) => (date(t) === date(nowT) ? 'today' : days[0] && date(t) === date(days[0].t) ? 'tomorrow' : new Date(t * 1000).toLocaleDateString('en-GB', { weekday: 'long', timeZone: wx.tz }));
+    when = live ? '' : T(n.t) + (dayName(n.t) === 'today' ? '' : ' ' + dayName(n.t));
+    $('hour').max = hs.length - 1; $('hour').value = pick; $('hour').setAttribute('aria-valuetext', when || 'Now');
+    const zone = wx.tz === 'UTC' ? ' UTC' : '';
     $('time').style.setProperty('--p', pick / (hs.length - 1 || 1)); $('time').style.setProperty('--n', hs.length - 1 || 1);
-    $('bubble').replaceChildren(el('b', (pick ? T(n.t) : T(nowT)) + zone), el('span', pick ? (date(n.t) === date(nowT) ? 'today' : 'tomorrow') : 'now'));
+    $('bubble').replaceChildren(el('b', T(live ? nowT : n.t) + zone), el('span', live ? 'now' : dayName(n.t)));
     $('track').replaceChildren(...hs.map((h, i) => el('i', null, h.level + (i === pick ? ' sel' : ''))));
-    $('scale').replaceChildren(...hs.flatMap((h, i) => { if (Math.floor(clock(h.t, wx.tz)) % 6) return []; const e = el('span', T(h.t)); e.style.setProperty('--k', i / (hs.length - 1)); return e; }));
+    $('scale').replaceChildren(...hs.flatMap((h, i) => { if (Math.floor(clock(h.t, wx.tz)) % 6) return []; const e = el('span', T(h.t)); e.style.setProperty('--k', i / (hs.length - 1 || 1)); return e; }));
     const list = [...assessWeather(n, o).reasons]; if (n.kp == null) list.push({ level: 'unknown', text: 'Geomagnetic (GPS) data is unavailable' });
     wl = worst(list.map((r) => r.level)); pill('wxlevel', wl); reasons('wxreasons', list, 'Everything is within safe limits for your drone');
     const x = (v, u, d = 0) => (Number.isFinite(v) ? v.toFixed(d) + u : 'No data'), W = (v) => (Number.isFinite(v) ? speed(v, o.unit) : 'No data');
@@ -192,9 +202,13 @@ function render() {
     const fill = (id, rows) => $(id).replaceChildren(...rows.map(([k, v]) => { const d = el('div'); d.append(el('dt', k), el('dd', v)); return d; }));
     fill('corners', [[`Wind${from ? ' ' + from : ''}`, W(n.wind)], ['At 120 m', W(n.wind120)], ['Temperature', x(n.temp, ' °C')], ['Rain chance', x(n.pop, '%')]]);
     fill('tiles', [['Gust margin', Number.isFinite(n.gust) ? (n.gust < LIMIT ? speed(LIMIT - n.gust, o.unit) : 'None') : 'No data'], ['Rain', x(n.precip, ' mm', 1)], ['Visibility', x(n.vis == null ? NaN : n.vis / 1000, ' km')], ['Cloud', x(n.cloud, '%')], ['Kp index', x(n.kp ?? NaN, '', 1)], ['Sunset', wx.daily?.sunset?.[i] ? T(wx.daily.sunset[i]) : 'None']]);
-    const win = flightWindows(hs); $('windows').replaceChildren(...(win.length ? ['Best weather: ', el('b', win.map((w) => `${T(w.start)}–${T(w.end)}`).join(', ')), wx.tz === 'UTC' ? ' UTC' : ' local time'] : [n.backup ? 'The backup forecast cannot confirm clear hours.' : 'No fully clear weather window in the next 24 hours.']));
-    drawDial(hs, wx, n); drawDays(wx, o, T);
-  } else { for (const id of ['corners', 'bubble', 'track', 'scale', 'windows']) $(id).replaceChildren(); $('days').hidden = true; drawDial(null, null, null); pill('wxlevel', 'unknown'); reasons('wxreasons', [{ level: 'unknown', text: wx === false ? 'Weather could not be loaded. Do not rely on this check.' : spot ? 'Loading weather…' : 'Waiting for a location' }]); }
+    const win = flightWindows(hs); $('windows').replaceChildren(...(win.length ? ['Best weather: ', el('b', win.map((w) => `${T(w.start)}–${T(w.end)}`).join(', ')), wx.tz === 'UTC' ? ' UTC' : ' local time'] : [n.backup ? 'The backup forecast cannot confirm clear hours.' : `No fully clear weather window ${day ? 'on this day' : 'in the next 24 hours'}.`]));
+    const span = day ? `on ${new Date(shown[0].t * 1000).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: wx.tz })}` : 'over the next 24 hours';
+    $('viewbar').hidden = !day; $('viewday').textContent = day ? span.slice(3) : '';
+    $('hour').setAttribute('aria-label', `Time to check, ${span}`); $('dial').setAttribute('aria-label', `Gusts ${span}, with the drone's limit`);
+    const sun = (k) => (day ? wx.daily?.[k]?.find((t) => date(t) === date(shown[0].t)) : wx.daily?.[k]?.[0]);
+    drawDial(hs, wx, n, sun('sunrise'), sun('sunset')); drawDays(wx, o, T, days);
+  } else { for (const id of ['corners', 'bubble', 'track', 'scale', 'windows']) $(id).replaceChildren(); $('days').hidden = $('viewbar').hidden = true; drawDial(null, null, null); pill('wxlevel', 'unknown'); reasons('wxreasons', [{ level: 'unknown', text: wx === false ? 'Weather could not be loaded. Do not rely on this check.' : spot ? 'Loading weather…' : 'Waiting for a location' }]); }
 
   const list = [...new Map((air || []).map((r) => [r.text, r])).values()], failed = (sources || []).filter((s) => !s.ok && !/Open-Meteo|MET Norway|NOAA|^Country/.test(s.label));
   if (!spot) list.push({ level: 'unknown', text: 'Waiting for a location' });
@@ -248,6 +262,7 @@ $('plus').checked = store.get('plus') === '1'; $('plus').onchange = () => { stor
 $('unit').value = store.get('unit') || 'kmh'; $('unit').onchange = () => { store.set('unit', $('unit').value); render(); };
 const bright = () => document.documentElement.classList.toggle('bright', $('bright').checked);
 $('bright').checked = store.get('bright') === '1'; bright(); $('bright').onchange = () => { store.set('bright', $('bright').checked ? '1' : ''); bright(); };
+$('back').onclick = () => openDay(0);
 $('hour').oninput = () => { pick = +$('hour').value; render(); };
 const recent = () => { try { return JSON.parse(store.get('recent')) || []; } catch { return []; } };
 function places() { $('places').replaceChildren(...recent().map((p) => { const b = el('button', p.name); b.onclick = () => check(p.lat, p.lon, p.name, true, undefined, undefined, p.tz); return b; })); }
@@ -270,7 +285,7 @@ async function countries() {
   const have = await P.listPacks(), byName = (a, b) => nameOf(a).localeCompare(nameOf(b));
   $('packs').replaceChildren(...await Promise.all([...have].sort(byName).map(async (c) => {
     const pack = await P.readPack(c), li = el('li'), t = el('div'), starter = P.STARTERS.includes(c);
-    t.append(el('b', nameOf(c)), el('span', P.LIVE.includes(c) ? 'Official zones, checked live' : pack?.zonesAt ? `Official zones from ${day(pack.zonesAt)}` : P.ZONES[c] ? 'Official zones load on first use' : 'Airports, sensitive sites and rules')); li.append(t);
+    t.append(el('b', nameOf(c)), el('span', P.LIVE.includes(c) ? 'Official zones, checked live' : pack?.zonesAt ? `Official zones from ${dateText(pack.zonesAt)}` : P.ZONES[c] ? 'Official zones load on first use' : 'Airports, sensitive sites and rules')); li.append(t);
     if (P.ZONES[c]) { const b = el('button', 'Update'); b.onclick = () => get(c, b, $('packnote')); li.append(b); }
     if (!starter) { const b = el('button', 'Remove'); b.setAttribute('aria-label', `Remove ${nameOf(c)}`); b.onclick = async () => { await P.removePack(c); await countries(); if (state.country === c) again(); }; li.append(b); }
     return li;
