@@ -1,11 +1,20 @@
+import { isHeavy } from './drones.js';
 // Short, deliberately cautious summaries. Always link to the authority.
 const EU = 'AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE NO IS LI CH'.split(' ');
 const EASA = ['EASA: drone rules and national authorities', 'https://www.easa.europa.eu/en/domains/drones-air-mobility'];
-const euRules = (plus) => [
+const A3 = 'stay at least 150 m from homes, shops and busy places, and keep everyone not involved out of the area (subcategory A3).';
+const euClass = (d, plus) => {
+  if (plus && d.highPlus) return `The Plus battery takes the drone over 250 g, so it no longer counts as C0. Unless yours carries a C1 label, ${A3}`;
+  if (d.g < 250) return 'Under 250 g you fly in subcategory A1.';
+  if (d.cls === 'C1') return 'Class C1: you fly in subcategory A1. Do not fly over people who are not involved. You need the free online A1/A3 training and test.';
+  if (d.cls === 'C2') return 'Class C2: with the A2 certificate, keep 30 m from people (5 m in low-speed mode). Without it, ' + A3;
+  return `Over 250 g and sold without an EU class label: ${A3} You also need the online A1/A3 test. Check the drone for a label, as some were added later.`;
+};
+const euRules = (d, plus) => [
   'Stay below 120 m above the ground and keep the drone in sight.',
   'Register as an operator (the drone has a camera) and put the number on the drone. One registration covers all EASA countries.',
   'Never fly over crowds.',
-  plus ? 'The Plus battery takes the drone over 249 g, so the lighter C0 rules may no longer apply.' : 'Under 250 g you fly in subcategory A1.',
+  euClass(d, plus),
   ];
 // Extra national points. 'Reported' marks things found only in secondary sources.
 const EXTRA = {
@@ -28,10 +37,10 @@ const OTHER = {
       'Daylight only, and always keep the drone in sight.', 'Drones are banned in every national park, including Table Mountain and Kruger.',
       'Sources disagree on whether a private drone must be registered, and on the height limit (older guidance says about 45 m). Ask SACAA before you travel.'],
     links: [['SACAA: unmanned aircraft', 'https://www.caa.co.za/industry-information/uas/'], ['SANParks', 'https://www.sanparks.org/'], ['Western Cape: no-fly zones', 'https://www.westerncape.gov.za/general-publication/no-fly-zones-drones']] },
-  US: { rules: () => ['Stay below 400 ft (120 m) and keep the drone in sight.', 'Flying for fun: pass the free TRUST test and carry proof.',
+  US: { rules: (d, heavy) => [...(heavy ? ['Your drone is over 250 g, so it must be registered with the FAA, even for fun.'] : []), 'Stay below 400 ft (120 m) and keep the drone in sight.', 'Flying for fun: pass the free TRUST test and carry proof.',
       'Controlled airspace needs LAANC approval before take-off.', 'Flying for work needs a Part 107 certificate and registration.', 'National parks ban take-off and landing.'],
     links: [['FAA drones', 'https://www.faa.gov/uas'], ['FAA live flight restrictions (TFRs)', 'https://tfr.faa.gov/']] },
-  GB: { rules: () => ['Stay below 120 m and keep the drone in sight.', 'You need a Flyer ID and an Operator ID (100 g or more with a camera, since January 2026).', 'Never fly over crowds.'],
+  GB: { rules: (d, heavy) => ['Stay below 120 m and keep the drone in sight.', 'You need a Flyer ID and an Operator ID (100 g or more with a camera, since January 2026).', 'Never fly over crowds.', ...(heavy ? ['Your drone is over 250 g: how close you may fly to people and buildings depends on its class label. Check the Drone Code.'] : [])],
     links: [['CAA Drone Code', 'https://www.caa.co.uk/drones/']] },
   CA: { links: [['Transport Canada drone safety', 'https://tc.canada.ca/en/aviation/drone-safety']] },
   AU: { links: [['CASA drones', 'https://www.casa.gov.au/drones']] },
@@ -40,11 +49,11 @@ const OTHER = {
 };
 // Countries known for import bans or confiscation at customs.
 const IMPORT = ['MA', 'EG', 'CU', 'NI', 'IR', 'SY', 'KP'];
-export function countryInfo(code, plus) {
+export function countryInfo(code, drone, plus) {
   const links = [], o = OTHER[code];
   let rules = ['I have no rule summary for this country. Check with the national aviation authority before flying.'];
-  if (EU.includes(code)) { rules = [...euRules(plus), ...(EXTRA[code] || ['Insurance rules differ by country.'])]; if (MAPS[code]) links.push(MAPS[code]); links.push(EASA); }
-  else if (o) { rules = o.rules ? o.rules() : ['Read the official rules linked below before flying.']; links.push(...o.links); }
+  if (EU.includes(code)) { rules = [...euRules(drone, plus), ...(EXTRA[code] || ['Insurance rules differ by country.'])]; if (MAPS[code]) links.push(MAPS[code]); links.push(EASA); }
+  else if (o) { rules = o.rules ? o.rules(drone, isHeavy(drone, plus)) : ['Read the official rules linked below before flying.']; links.push(...o.links); }
   if (!links.length) { let n = code; try { n = new Intl.DisplayNames(['en'], { type: 'region' }).of(code); } catch {} links.push([`Search official rules for ${n}`, 'https://www.google.com/search?q=' + encodeURIComponent(`${n} civil aviation authority drone rules`)]); }
   if (IMPORT.includes(code)) rules = ['Drones may be banned or confiscated at the border here. Get written permission before you travel.', ...rules];
   links.push(['DJI Fly Safe map', 'https://fly-safe.dji.com/nfz/nfz-query']);

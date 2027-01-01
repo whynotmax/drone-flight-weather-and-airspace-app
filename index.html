@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Drone Check</title><meta name="description" content="Weather and airspace check for the DJI Mini 4 Pro">
+<title>Drone Check</title><meta name="description" content="Weather and airspace check for DJI drones, wherever you travel">
 <meta name="theme-color" content="#07090b"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
 <link rel="preload" href="vendor/saira.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="vendor/leaflet.css"><link rel="stylesheet" href="style.css"></head><body>
@@ -14,6 +14,7 @@
 <section id="hero" class="unknown"><div aria-live="polite"><p id="place">No location yet</p><h1 id="headline">Where are you flying?</h1><p id="sub">Use your location, search anywhere in the world, or tap the map.</p></div>
 <div id="ask"><button id="askbtn" type="button">Use my location</button><div id="askhelp" role="status" hidden></div></div>
 <div id="get" hidden><button id="getbtn" type="button"></button><p id="getinfo" class="small" role="status"></p></div>
+<div id="dronebar"><label for="drone">Your drone</label><select id="drone"></select><span id="limit"></span></div>
 <div id="viewbar" hidden><b id="viewday"></b><button id="back" type="button">Back to now</button></div>
 <input id="hour" type="range" min="0" max="23" value="0" disabled aria-label="Time to check, over the next 24 hours">
 <div id="scope"><svg id="dial" viewBox="0 0 400 400" role="img" aria-label="Gusts over the next 24 hours, with the drone's limit"></svg><div id="pad" aria-hidden="true"></div></div>
@@ -28,10 +29,10 @@
 <section id="library"><h2>Countries</h2><p class="small">Saved on this device. Add one before you travel, or when the app asks.</p><ul id="packs"></ul><div class="key"><select id="more" aria-label="Country to download"></select><button id="add" type="button">Download</button></div><p id="packnote" class="small" role="status"></p></section>
 <section><details id="settings"><summary>Settings</summary>
 <label class="row">Wind speed in<select id="unit"><option value="kmh">km/h</option><option value="ms">m/s</option></select></label>
-<label class="row">Plus battery fitted (over 249 g)<input type="checkbox" id="plus" role="switch"></label>
+<label class="row" id="plusrow">Plus battery fitted (over 250 g)<input type="checkbox" id="plus" role="switch"></label>
 <label class="row">Click sound when the dial turns<input type="checkbox" id="clicks" role="switch"></label>
 <label class="row">Bright screen for sunlight<input type="checkbox" id="bright" role="switch"></label>
 <label for="aip">OpenAIP key, for controlled airspace in other countries</label><div class="key"><input id="aip" type="password" autocomplete="off" placeholder="Free key from openaip.net"><button id="save" type="button">Save</button></div><p class="small">Stored only on this device.</p></details></section>
 </div></main>
-<footer class="small">For planning only. This is not permission to fly, and temporary restrictions may be missing. Weather by <a href="https://open-meteo.com/">Open-Meteo</a> (CC BY 4.0) with MET Norway as backup, geomagnetic data by NOAA, map and sites © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, airports by OurAirports, Swedish zones by LFV (CC BY 4.0), Danish zones by Trafikstyrelsen.<br>Version 11</footer>
+<footer class="small">For planning only. This is not permission to fly, and temporary restrictions may be missing. Weather by <a href="https://open-meteo.com/">Open-Meteo</a> (CC BY 4.0) with MET Norway as backup, geomagnetic data by NOAA, map and sites © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, airports by OurAirports, Swedish zones by LFV (CC BY 4.0), Danish zones by Trafikstyrelsen.<br>Version 12</footer>
 <script src="vendor/leaflet.js"></script><script type="module" src="app.js"></script></body></html>

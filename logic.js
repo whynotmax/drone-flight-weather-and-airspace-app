@@ -1,15 +1,13 @@
 // Pure decision logic: no network, no DOM. Tested by test.mjs.
-export const DRONE = {
-  name: 'DJI Mini 4 Pro', maxWind: 10.7, minTemp: -10, maxTemp: 40, // m/s, °C (DJI specs)
-  ceilingStd: 4000, ceilingPlus: 3000, // max take-off altitude, m
-};
+import { findDrone } from './drones.js';
 export const MAX_AGL = 120; // m, the usual legal height limit
 export const speed = (v, unit = 'ms') => (unit === 'kmh' ? `${Math.round(v * 3.6)} km/h` : `${v.toFixed(1)} m/s`);
 const RANK = { ok: 0, unknown: 1, caution: 2, no: 3 };
 export const worst = (levels) => levels.reduce((a, b) => (RANK[b] > RANK[a] ? b : a), 'ok');
 
 // h: {temp,dew,wind,wind120,gust,precip,pop,vis,code,cape,isDay,kp,elevation}
-export function assessWeather(h, { plus = false, unit = 'ms', country = null } = {}) {
+export function assessWeather(h, { plus = false, unit = 'ms', country = null, drone = findDrone() } = {}) {
+  const limit = drone.wind, close = Math.round(limit * 7.5) / 10; // caution starts at three quarters of the drone's wind limit
   const r = [];
   const add = (level, text) => r.push({ level, text });
   const has = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -19,13 +17,13 @@ export function assessWeather(h, { plus = false, unit = 'ms', country = null } =
   const winds = [['Gusts', h.gust], ['Wind at ground level', h.wind], ['Wind at 120 m', h.wind120]];
   for (const [label, v] of winds) {
     if (!has(v)) continue;
-    if (v >= DRONE.maxWind) add('no', `${label} ${sp(v)}, at or over the drone's ${sp(DRONE.maxWind)} limit`);
-    else if (v >= 8) add('caution', `${label} ${sp(v)}, close to the ${sp(DRONE.maxWind)} limit`);
+    if (v >= limit) add('no', `${label} ${sp(v)}, at or over the drone's ${sp(limit)} limit`);
+    else if (v >= close) add('caution', `${label} ${sp(v)}, close to the ${sp(limit)} limit`);
   }
   if (h.backup) { // never lets the result be a clean "ok"
     add('unknown', has(h.gust) ? 'Backup forecast in use: no wind at 120 m' : 'Backup forecast in use: gusts and wind at 120 m are not available');
-    if (!has(h.gust) && h.wind >= 8 && h.wind < DRONE.maxWind) add('no', `Wind ${sp(h.wind)}: gusts are very likely over the drone's limit`);
-    if (!has(h.gust) && h.wind >= 5 && h.wind < 8) add('caution', `Wind ${sp(h.wind)}: gusts could reach the drone's limit`);
+    if (!has(h.gust) && h.wind >= close && h.wind < limit) add('no', `Wind ${sp(h.wind)}: gusts are very likely over the drone's limit`);
+    if (!has(h.gust) && h.wind >= limit * 0.465 && h.wind < close) add('caution', `Wind ${sp(h.wind)}: gusts could reach the drone's limit`);
   } else if (!has(h.gust) || !has(h.wind)) add('unknown', 'Wind data is missing');
 
   const c = h.code;
@@ -39,7 +37,7 @@ export function assessWeather(h, { plus = false, unit = 'ms', country = null } =
     else if (h.vis < 5000) add('caution', `Visibility ${f(h.vis / 1000)} km: keep the drone close`);
   }
   if (has(h.temp)) {
-    if (h.temp < DRONE.minTemp || h.temp > DRONE.maxTemp) add('no', `${f(h.temp)} °C is outside the drone's ${DRONE.minTemp} to ${DRONE.maxTemp} °C range`);
+    if (h.temp < drone.cold || h.temp > drone.hot) add('no', `${f(h.temp)} °C is outside the drone's ${drone.cold} to ${drone.hot} °C range`);
     else if (h.temp < 5) add('caution', `${f(h.temp)} °C: warm the battery first and expect shorter flights`);
     else if (h.temp > 35) add('caution', `${f(h.temp)} °C: overheating risk`);
     if (h.temp <= 3 && has(h.dew) && h.temp - h.dew < 2) add('caution', 'Cold, damp air: propellers can ice up');
@@ -51,7 +49,7 @@ export function assessWeather(h, { plus = false, unit = 'ms', country = null } =
   }
   if (h.isDay === 0 && country === 'ZA') add('no', 'Dark: private drone flights in South Africa are for daylight only');
   else if (h.isDay === 0) add('caution', 'Dark: many countries restrict night flights or require a light');
-  const ceil = plus ? DRONE.ceilingPlus : DRONE.ceilingStd;
+  const ceil = plus && drone.highPlus ? drone.highPlus : drone.high;
   if (h.elevation > ceil) add('no', `Ground is ${Math.round(h.elevation)} m up, over the ${ceil} m take-off limit`);
   return { level: worst(r.map((x) => x.level)), reasons: r };
 }
@@ -267,9 +265,9 @@ export function rateFrance(p) {
   if (!l && /supérieure à 900/.test(raw)) return null; // only for drones over 900 g
   return { level: 'caution', text: `Official zone: ${[l, note].filter(Boolean).join('. ') || 'conditions apply'}` };
 }
-export function rateSwiss(p, plus) {
+export function rateSwiss(p, heavy) {
   const t = p.zone_restriction_en || '', text = `${p.zone_name_en || 'Official zone'}: ${t || 'restrictions apply'}`;
-  if (!plus && /more than 250 g/i.test(t)) return { level: 'ok', text: `${p.zone_name_en}: official limit applies only over 250 g, so not to your drone` };
+  if (!heavy && /more than 250 g/i.test(t)) return { level: 'ok', text: `${p.zone_name_en}: official limit applies only over 250 g, so not to your drone` };
   return { level: /prohibited/i.test(t) || /^PROHIBITED/.test(p.zone_restriction_id || '') ? 'no' : 'caution', text };
 }
 export function rateSpain(p) {

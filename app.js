@@ -1,4 +1,5 @@
 import { assessWeather, dayOverview, flightWindows, kpAt, assessOsm, assessAirports, airRadius, zonesNear, findCountry, rateFrance, rateSwiss, rateSpain, classifyAip, inGeometry, distanceToLine, speed, worst } from './logic.js';
+import { DRONES, findDrone, isHeavy } from './drones.js';
 import * as S from './sources.js';
 import { countryInfo } from './countries.js';
 import * as P from './packs.js';
@@ -8,7 +9,7 @@ const WORD = { ok: 'Good', caution: 'Caution', no: "Don't fly", unknown: 'Incomp
 const COL = { no: '#ff4f5e', caution: '#ffb547' };
 const store = { get: (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 let spot = null, run = 0, state = {}, pick = 0, day = 0; // day 0 = the next 24 hours, 1 to 3 = that calendar day
-const opts = () => ({ plus: $('plus').checked, unit: $('unit').value, country: state.country });
+const opts = () => ({ drone: findDrone($('drone').value), plus: $('plus').checked && !!findDrone($('drone').value).highPlus, unit: $('unit').value, country: state.country });
 
 const map = L.map('map', { scrollWheelZoom: false }).setView([25, 12], 2);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, className: 'base', attribution: '© OpenStreetMap contributors' }).addTo(map);
@@ -61,7 +62,7 @@ async function check(lat, lon, name, zoom = true, acc, force, tz) {
     const ok = (v) => { if (v && live()) state.official.add(c); return v || []; };
     if (c === 'DE') { const w = await wxP; add(...ok(await src('Official zones, Germany (DIPUL)', () => S.germany(lat, lon, w?.elevation)))); }
     if (c === 'FR') add(...ok(await src('Official zones, France (DGAC)', () => S.france(lat, lon))).map(rateFrance));
-    if (c === 'CH') add(...ok(await src('Official zones, Switzerland (FOCA)', () => S.swiss(lat, lon))).map((z) => rateSwiss(z, $('plus').checked)));
+    if (c === 'CH') add(...ok(await src('Official zones, Switzerland (FOCA)', () => S.swiss(lat, lon))).map((z) => rateSwiss(z, isHeavy(opts().drone, opts().plus))));
     if (c === 'ES') {
       const all = await Promise.all([1, 2, 3, 4].map((n, i) => src(`Official zones, Spain, set ${n} of 4 (ENAIRE)`, () => S.spain(i, lat, lon))));
       if (all.every(Boolean)) ok(true); add(...all.flatMap((x) => x || []).map(rateSpain));
@@ -131,7 +132,7 @@ function buildWx(w, kp) {
 // The dial is a 24-hour clock, midnight on top. Bars show gusts hour by hour; the dashed ring is the drone's limit.
 const pt = (r, h) => { const a = (h / 24) * 2 * Math.PI - Math.PI / 2; return [200 + r * Math.cos(a), 200 + r * Math.sin(a)].map((n) => n.toFixed(1)).join(' '); };
 const arc = (r, a, b) => `M${pt(r, a)}A${r} ${r} 0 ${b - a > 12 ? 1 : 0} 1 ${pt(r, b)}`;
-const R0 = 136, RL = 180, LIMIT = 10.7; // inner radius, radius of the limit ring, m/s
+const R0 = 136, RL = 180; // inner radius, radius of the limit ring
 function clock(t, tz) { const [h, m] = new Date(t * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: tz }).split(':').map(Number); return h + m / 60; }
 function drawDial(hs, wx, n, sr, ss, label) {
   const g = (k, a, body) => { const e = document.createElementNS('http://www.w3.org/2000/svg', k); for (const x in a) e.setAttribute(x, a[x]); if (body != null) e.textContent = body; return e; }, out = [], top = [];
@@ -141,7 +142,7 @@ function drawDial(hs, wx, n, sr, ss, label) {
   for (let i = 0; i < 24; i++) {
     const k = hs ? hs.findIndex((h) => Math.floor(clock(h.t, wx.tz)) === i) : -1, h = hs?.[k], on = k >= 0 && k === pick, lv = h ? h.level : 'idle';
     const next = hs?.[k + 1], a = val(h), b = Number.isFinite(val(next)) ? val(next) : a; let d = '';
-    for (let j = 0; j < 4; j++) { const v = Number.isFinite(a) ? a + ((b - a) * j) / 4 : 0, x = i + (j + 0.5) / 4; d += `M${pt(R0, x)}L${pt(Math.min(198, R0 + 5 + (v / LIMIT) * (RL - R0 - 5)), x)}`; }
+    for (let j = 0; j < 4; j++) { const v = Number.isFinite(a) ? a + ((b - a) * j) / 4 : 0, x = i + (j + 0.5) / 4; d += `M${pt(R0, x)}L${pt(Math.min(198, R0 + 5 + (v / opts().drone.wind) * (RL - R0 - 5)), x)}`; }
     out.push(g('path', { class: `bar ${lv}${on ? ' sel' : ''}`, d }));
     if (!(i % 6)) { const [x, y] = pt(104, i).split(' '); out.push(g('text', { class: 'mark', x, y }, String(i).padStart(2, '0'))); }
     const wedge = (r, R) => `M${pt(r, i)}L${pt(R, i)}A${R} ${R} 0 0 1 ${pt(R, i + 1)}L${pt(r, i + 1)}A${r} ${r} 0 0 0 ${pt(r, i)}Z`;
@@ -180,7 +181,7 @@ function drawDays(wx, o, T, days) {
 function render() {
   const o = opts(), { wx, pending, air, sources } = state;
   let wl = 'unknown', when = '', calm = '';
-  $('hour').disabled = !wx;
+  $('hour').disabled = !wx; $('limit').textContent = `Wind limit ${speed(o.drone.wind, o.unit)}`; $('plusrow').hidden = !o.drone.highPlus;
   if (wx) {
     const T = (t) => new Date(t * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: wx.tz });
     const nowT = Date.now() / 1000, date = (t) => new Date(t * 1000).toLocaleDateString('en-CA', { timeZone: wx.tz });
@@ -199,7 +200,7 @@ function render() {
     const from = Number.isFinite(n.dir) ? ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(n.dir / 45) % 8] : '';
     const fill = (id, rows) => $(id).replaceChildren(...rows.map(([k, v]) => { const d = el('div'); d.append(el('dt', k), el('dd', v)); return d; }));
     fill('corners', [[`Wind${from ? ' ' + from : ''}`, W(n.wind)], ['At 120 m', W(n.wind120)], ['Temperature', x(n.temp, ' °C')], ['Rain chance', x(n.pop, '%')]]);
-    fill('tiles', [['Gust margin', Number.isFinite(n.gust) ? (n.gust < LIMIT ? speed(LIMIT - n.gust, o.unit) : 'None') : 'No data'], ['Rain', x(n.precip, ' mm', 1)], ['Visibility', x(n.vis == null ? NaN : n.vis / 1000, ' km')], ['Cloud', x(n.cloud, '%')], ['Kp index', x(n.kp ?? NaN, '', 1)], ['Sunset', wx.daily?.sunset?.[i] ? T(wx.daily.sunset[i]) : 'None']]);
+    fill('tiles', [['Gust margin', Number.isFinite(n.gust) ? (n.gust < o.drone.wind ? speed(o.drone.wind - n.gust, o.unit) : 'None') : 'No data'], ['Rain', x(n.precip, ' mm', 1)], ['Visibility', x(n.vis == null ? NaN : n.vis / 1000, ' km')], ['Cloud', x(n.cloud, '%')], ['Kp index', x(n.kp ?? NaN, '', 1)], ['Sunset', wx.daily?.sunset?.[i] ? T(wx.daily.sunset[i]) : 'None']]);
     const win = flightWindows(hs); calm = win.map((w) => `${T(w.start)}–${T(w.end)}`).join(', ');
     $('windows').replaceChildren(...(win.length ? ['Best weather: ', el('b', calm), wx.tz === 'UTC' ? ' UTC' : ' local time'] : [n.backup ? 'The backup forecast cannot confirm clear hours.' : `No fully clear weather window ${day ? 'on this day' : 'in the next 24 hours'}.`]));
     const span = day ? `on ${new Date(shown[0].t * 1000).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: wx.tz })}` : 'over the next 24 hours';
@@ -217,7 +218,7 @@ function render() {
   if (state.needs) list.push({ level: 'unknown', text: `Download ${nameOf(state.needs)} to check airports, no-fly zones and rules` });
   else if (spot && !pending && !controlled) list.push({ level: 'unknown', text: 'Controlled airspace is not fully checked here. Confirm with the links under Local rules, or add a free OpenAIP key in Settings' });
   const imp = P.IMPORT[state.country]; $('zonefile').hidden = !imp || state.needs; if (imp) { $('zoneinfo').textContent = state.official.has(state.country) ? 'Your official zone file is loaded. Add a newer one any time.' : `${nameOf(state.country)} publishes official zones but not for other apps to load. Download the zone file (ED-269 JSON) from the authority, then add it here.`; $('zonelink').href = imp[1]; $('zonelink').textContent = `Open ${imp[0]}`; }
-  const info = state.country && !state.needs ? countryInfo(state.country, o.plus) : null;
+  const info = state.country && !state.needs ? countryInfo(state.country, o.drone, o.plus) : null;
   if (info?.importRisk) list.push({ level: 'no', text: 'Drones may be banned in this country. See Rules below' });
   const al = worst(list.map((r) => r.level)); pill('airlevel', al); reasons('airreasons', list, 'No restriction found in the sources checked. Confirm with the links under Local rules');
   $('sources').replaceChildren(...(sources || []).map((s) => el('li', `${s.label}: ${s.ok ? 'checked' : 'failed'}`)));
@@ -274,6 +275,8 @@ $('search').onsubmit = async (e) => {
   } catch { box.replaceChildren(el('p', 'Search did not respond. Tap the map instead.')); }
 };
 const again = () => { if (spot) check(spot.lat, spot.lon, spot.name, false, undefined, undefined, spot.tz); };
+for (const name of new Set(DRONES.map((x) => x.group))) { const group = el('optgroup'); group.label = name; group.append(...DRONES.filter((x) => x.group === name).map((x) => { const q = el('option', x.name); q.value = x.id; return q; })); $('drone').append(group); }
+$('drone').value = findDrone(store.get('drone')).id; $('drone').onchange = () => { store.set('drone', $('drone').value); if (state.country === 'CH') again(); else render(); }; // Swiss zones depend on weight, so check them again
 $('plus').checked = store.get('plus') === '1'; $('plus').onchange = () => { store.set('plus', $('plus').checked ? '1' : ''); again(); };
 $('unit').value = store.get('unit') || 'kmh'; $('unit').onchange = () => { store.set('unit', $('unit').value); render(); };
 $('clicks').checked = store.get('clicks') === '1'; $('clicks').onchange = () => { store.set('clicks', $('clicks').checked ? '1' : ''); wakeAudio(); };

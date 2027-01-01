@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
-import * as l from './logic.js'; import { parseOsm } from './sources.js';
+import * as l from './logic.js'; import { DRONES, findDrone, isHeavy } from './drones.js'; import { countryInfo } from './countries.js'; import { parseOsm } from './sources.js';
 const good = { temp: 18, dew: 8, wind: 3, wind120: 5, gust: 5, precip: 0, pop: 5, vis: 20000, code: 1, cape: 0, isDay: 1, kp: 2, elevation: 50 };
 const lv = (o, s) => l.assessWeather({ ...good, ...o }, s).level;
 test('weather', () => {
@@ -77,4 +77,16 @@ test('next days', () => {
 test('version shown in the app matches the cached version', async () => {
   const { readFileSync } = await import('node:fs'), v = (f, re) => readFileSync(new URL(f, import.meta.url), 'utf8').match(re)?.[1];
   assert.equal(v('index.html', /Version (\d+)/), v('sw.js', /drone-check-(\d+)/));
+});
+
+test('drones', () => {
+  assert.equal(new Set(DRONES.map((d) => d.id)).size, DRONES.length); assert.equal(findDrone('nonsense').id, 'mini4pro');
+  for (const d of DRONES) {
+    assert.ok(d.g > 100 && d.g < 1200 && d.wind >= 8 && d.wind <= 12 && d.high >= 2000 && d.high <= 6000 && d.highPlus < d.high, d.id); assert.equal(d.cls === 'C0', d.g < 250 && d.id !== 'mini2', d.id);
+    assert.equal(lv({ gust: d.wind }, { drone: d }), 'no'); assert.equal(lv({ gust: d.wind * 0.8 }, { drone: d }), 'caution'); assert.equal(lv({ elevation: d.high + 1 }, { drone: d }), 'no'); assert.equal(lv({ temp: d.cold - 1 }, { drone: d }), 'no');
+  }
+  const D = findDrone; assert.equal(lv({ gust: 8.5 }, { drone: D('neo') }), 'no'); assert.equal(lv({ gust: 8.5 }, { drone: D('air3s') }), 'ok'); assert.equal(lv({ elevation: 3500 }, { drone: D('air3s'), plus: true }), 'ok');
+  assert.ok(isHeavy(D('air3s')) && !isHeavy(D('mini4pro')) && isHeavy(D('mini4pro'), true) && !isHeavy(D('neo'), true));
+  const has = (id, re, plus, c = 'DE') => assert.match(countryInfo(c, D(id), plus).rules.join(' '), re);
+  has('mini4pro', /Under 250 g/); has('mini4pro', /no longer counts as C0/, true); has('air3s', /Class C1/); has('mavic4pro', /A2 certificate/); has('air2s', /without an EU class label/); has('mavic4pro', /registered with the FAA/, false, 'US'); has('mini3', /^(?!.*registered with the FAA)/, false, 'US');
 });

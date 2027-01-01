@@ -1,5 +1,5 @@
 # Drone Check
-Phone web app for the DJI Mini 4 Pro: weather verdict, best times, airspace map and local rules for wherever you are.
+Phone web app for DJI drones (pick yours from the list; specs in `drones.js`): weather verdict, best times, airspace map and local rules for wherever you are.
 
 Run locally: `npm start`, open http://localhost:8080. Test: `npm test`.
 Host it on any static https host (e.g. GitHub Pages); there is no build step. Location needs https.
