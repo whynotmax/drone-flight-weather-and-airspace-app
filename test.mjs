@@ -64,3 +64,12 @@ test('backup weather', () => {
 test('sun', () => { // Berlin, 21 June 2026: sunrise about 02:43 UTC, sunset about 19:33 UTC
   const at = (h, m) => l.sunHeight(Date.UTC(2026, 5, 21, h, m) / 1000, 52.52, 13.4); assert.ok(Math.abs(at(2, 43) + .833) < .4); assert.ok(Math.abs(at(19, 33) + .833) < .4);
 });
+
+test('next days', () => {
+  const tz = 'Europe/Berlin', t0 = Date.UTC(2026, 5, 21, 10) / 1000, hs = [...Array(86).keys()].map((i) => { const t = t0 + i * 3600, h = (12 + i) % 24; return { t, temp: h, gust: 5, wind: 3, precip: 0.1, isDay: h > 5 && h < 21 ? 1 : 0, level: i < 36 && h >= 9 && h < 13 ? 'ok' : h > 5 && h < 21 ? 'caution' : 'no' }; });
+  const d = l.dayOverview(hs, tz, t0); assert.equal(d.length, 3); assert.equal(d[0].window.end - d[0].window.start, 4 * 3600); assert.equal(d[0].cells[9], 'ok'); assert.equal(d[0].cells[0], 'no'); assert.ok(d[0].complete);
+  assert.equal(d[1].window, undefined); assert.equal(d[1].best, 'caution'); assert.deepEqual(d[1].temp, [0, 23]); assert.ok(Math.abs(d[1].rain - 2.4) < 1e-6);
+  const step = { time: new Date((t0 + 3600) * 1000).toISOString(), data: { instant: { details: { wind_speed: 2, air_temperature: 9 } }, next_6_hours: { summary: { symbol_code: 'rain' }, details: { precipitation_amount: 6 } } } };
+  const w = l.fromMet({ properties: { timeseries: [{ ...step, time: new Date(t0 * 1000).toISOString(), data: { ...step.data, next_1_hours: step.data.next_6_hours } }, step] } }, 52, 13, tz);
+  assert.equal(w.hourly.time.length, 7); assert.equal(w.hourly.precipitation[0], 6); assert.equal(w.hourly.precipitation[3], 1); assert.equal(w.hourly.time[6], t0 + 6 * 3600);
+});

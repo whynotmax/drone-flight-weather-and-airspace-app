@@ -66,15 +66,19 @@ export function sunHeight(t, lat, lon) {
 // MET Norway forecast, reshaped to look like an Open-Meteo answer. Gusts exist only for the Nordic area.
 export function fromMet(j, lat, lon, timezone) {
   const num = (v) => (typeof v === 'number' ? v : null), day = (t) => (sunHeight(t, lat, lon) > -0.833 ? 1 : 0);
-  const rows = j.properties.timeseries.filter((x) => x.data.next_1_hours).slice(0, 48).map((x) => {
-    const d = x.data.instant.details, n = x.data.next_1_hours, sym = n.summary?.symbol_code || '', t = Date.parse(x.time) / 1000;
-    return { time: t, temperature_2m: num(d.air_temperature), dew_point_2m: num(d.dew_point_temperature), wind_speed_10m: num(d.wind_speed), wind_speed_120m: null, wind_direction_10m: num(d.wind_from_direction), wind_gusts_10m: num(d.wind_speed_of_gust),
-      precipitation: num(n.details?.precipitation_amount), precipitation_probability: num(n.details?.probability_of_precipitation), visibility: null, weather_code: /thunder/.test(sym) ? 95 : /fog/.test(sym) ? 45 : /rain|sleet|snow/.test(sym) ? 61 : sym ? 1 : null,
-      cape: null, cloud_cover: num(d.cloud_area_fraction), is_day: day(t) };
+  const rows = [], list = j.properties.timeseries, secs = (x) => Date.parse(x.time) / 1000;
+  list.forEach((x, i) => {
+    const d = x.data.instant.details, n = x.data.next_1_hours || x.data.next_6_hours; if (!n) return;
+    // After about two days the forecast comes in 6-hour steps. Each step is held until the next one.
+    const t0 = secs(x), steps = x.data.next_1_hours ? 1 : Math.min(6, Math.max(1, Math.round(((list[i + 1] ? secs(list[i + 1]) : t0 + 21600) - t0) / 3600)));
+    const sym = n.summary?.symbol_code || '', rain = num(n.details?.precipitation_amount);
+    for (let k = 0; k < steps && rows.length < 108; k++) { const t = t0 + k * 3600; rows.push({ time: t, temperature_2m: num(d.air_temperature), dew_point_2m: num(d.dew_point_temperature), wind_speed_10m: num(d.wind_speed), wind_speed_120m: null, wind_direction_10m: num(d.wind_from_direction), wind_gusts_10m: num(d.wind_speed_of_gust),
+      precipitation: rain == null ? null : rain / (x.data.next_1_hours ? 1 : 6), precipitation_probability: num(n.details?.probability_of_precipitation), visibility: null, weather_code: /thunder/.test(sym) ? 95 : /fog/.test(sym) ? 45 : /rain|sleet|snow/.test(sym) ? 61 : sym ? 1 : null,
+      cape: null, cloud_cover: num(d.cloud_area_fraction), is_day: day(t) }); }
   });
   if (!rows.length) throw new Error('unreadable');
   const sunrise = [], sunset = [], t0 = Math.floor(rows[0].time / 300) * 300 - 43200;
-  for (let t = t0; t < t0 + 2 * 86400; t += 300) { const a = day(t), b = day(t + 300); if (a < b) sunrise.push(t + 300); if (a > b) sunset.push(t); }
+  for (let t = t0; t < t0 + 5 * 86400; t += 300) { const a = day(t), b = day(t + 300); if (a < b) sunrise.push(t + 300); if (a > b) sunset.push(t); }
   const now = rows.filter((x) => x.time <= Date.now() / 1000).pop() || rows[0];
   return { backup: true, elevation: j.geometry?.coordinates?.[2] ?? 0, timezone, current: now, daily: { sunrise, sunset }, hourly: Object.fromEntries(Object.keys(rows[0]).map((k) => [k, rows.map((x) => x[k])])) };
 }
@@ -90,6 +94,18 @@ export function flightWindows(hours) { // consecutive "ok" hours
 }
 
 // NOAA used header-row arrays until spring 2026 and objects afterwards; accept both.
+// Hours with a level, grouped into the next local calendar days after `now`. best = the best level reached in daylight.
+export function dayOverview(hours, tz, now, count = 3) {
+  const date = (t) => new Date(t * 1000).toLocaleDateString('en-CA', { timeZone: tz }), today = date(now), days = new Map();
+  for (const h of hours) { const d = date(h.t); if (d > today) days.set(d, [...(days.get(d) || []), h]); }
+  return [...days.values()].slice(0, count).map((hs) => {
+    const cells = Array(24).fill(null), ends = (k) => { const v = hs.map((h) => h[k]).filter(Number.isFinite); return v.length ? [Math.min(...v), Math.max(...v)] : null; };
+    for (const h of hs) cells[+new Date(h.t * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', timeZone: tz }).slice(0, 2)] = h.level;
+    const day = hs.filter((h) => h.isDay), best = ['ok', 'unknown', 'caution', 'no'].find((l) => (day.length ? day : hs).some((h) => h.level === l));
+    const rain = hs.map((h) => h.precip).filter(Number.isFinite), window = flightWindows(hs).sort((a, b) => b.end - b.start - (a.end - a.start))[0];
+    return { t: hs[0].t, cells, best, window, temp: ends('temp'), gust: ends('gust')?.[1] ?? null, wind: ends('wind')?.[1] ?? null, rain: rain.length ? rain.reduce((a, b) => a + b, 0) : null, complete: cells.every(Boolean) };
+  });
+}
 export function parseKp(json) {
   if (!Array.isArray(json) || !json.length) return [];
   let rows = json;

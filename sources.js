@@ -6,7 +6,7 @@ export async function getJson(url, opt = {}, ms = 20000) {
 }
 export async function weather(lat, lon) {
   const v = 'temperature_2m,dew_point_2m,wind_speed_10m,wind_speed_120m,wind_direction_10m,wind_gusts_10m,precipitation,precipitation_probability,visibility,weather_code,cape,cloud_cover,is_day';
-  const q = new URLSearchParams({ latitude: lat, longitude: lon, hourly: v, current: v, daily: 'sunrise,sunset', forecast_days: 3,
+  const q = new URLSearchParams({ latitude: lat, longitude: lon, hourly: v, current: v, daily: 'sunrise,sunset', forecast_days: 4,
     timezone: 'auto', timeformat: 'unixtime', wind_speed_unit: 'ms' });
   return getJson('https://api.open-meteo.com/v1/forecast?' + q, {}, 10000);
 }

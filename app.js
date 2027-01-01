@@ -1,4 +1,4 @@
-import { assessWeather, flightWindows, kpAt, assessOsm, assessAirports, airRadius, zonesNear, findCountry, rateFrance, rateSwiss, rateSpain, classifyAip, inGeometry, distanceToLine, speed, worst } from './logic.js';
+import { assessWeather, dayOverview, flightWindows, kpAt, assessOsm, assessAirports, airRadius, zonesNear, findCountry, rateFrance, rateSwiss, rateSpain, classifyAip, inGeometry, distanceToLine, speed, worst } from './logic.js';
 import * as S from './sources.js';
 import { countryInfo } from './countries.js';
 import * as P from './packs.js';
@@ -124,8 +124,8 @@ function buildWx(w, kp) {
     dir: g('wind_direction_10m'), gust: g('wind_gusts_10m'), precip: g('precipitation'), pop: g('precipitation_probability'), vis: g('visibility'), code: g('weather_code'), cape: g('cape'),
     cloud: g('cloud_cover'), backup: w.backup, isDay: g('is_day'), elevation: w.elevation, kp: kp ? kpAt(kp, g('time')) : null }; };
   const now = at(w.current), t0 = Date.now() / 1000 - 3600;
-  const hours = w.hourly.time.map((_, i) => at(w.hourly, i)).filter((h) => h.t > t0).slice(0, 24);
-  return { now, hours, tz: w.timezone, daily: w.daily };
+  const hours = w.hourly.time.map((_, i) => at(w.hourly, i)).filter((h) => h.t > t0);
+  return { now, hours: hours.slice(0, 24), all: hours, tz: w.timezone, daily: w.daily };
 }
 
 // The dial is a 24-hour clock, midnight on top. Bars show gusts hour by hour; the dashed ring is the drone's limit.
@@ -134,7 +134,7 @@ const arc = (r, a, b) => `M${pt(r, a)}A${r} ${r} 0 ${b - a > 12 ? 1 : 0} 1 ${pt(
 const R0 = 136, RL = 180, LIMIT = 10.7; // inner radius, radius of the limit ring, m/s
 function clock(t, tz) { const [h, m] = new Date(t * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: tz }).split(':').map(Number); return h + m / 60; }
 function drawDial(hs, wx, n) {
-  const g = (k, a, body) => { const e = document.createElementNS('http://www.w3.org/2000/svg', k); for (const x in a) e.setAttribute(x, a[x]); if (body != null) e.textContent = body; return e; }, out = [];
+  const g = (k, a, body) => { const e = document.createElementNS('http://www.w3.org/2000/svg', k); for (const x in a) e.setAttribute(x, a[x]); if (body != null) e.textContent = body; return e; }, out = [], top = [];
   const val = (h) => (Number.isFinite(h?.gust) ? h.gust : h?.wind);
   out.push(g('circle', { class: 'face', cx: 200, cy: 200, r: R0 - 6 }), g('circle', { class: 'limit', cx: 200, cy: 200, r: RL }), g('circle', { class: 'rim', cx: 200, cy: 200, r: 92 }));
   for (let i = 0; i < 96; i++) out.push(g('path', { class: i % 4 ? 'tick' : 'tick hour', d: `M${pt(R0 - 8, i / 4)}L${pt(R0 - (i % 24 ? i % 4 ? 12 : 16 : 20), i / 4)}` }));
@@ -143,8 +143,9 @@ function drawDial(hs, wx, n) {
     const next = hs?.[k + 1], a = val(h), b = Number.isFinite(val(next)) ? val(next) : a; let d = '';
     for (let j = 0; j < 4; j++) { const v = Number.isFinite(a) ? a + ((b - a) * j) / 4 : 0, x = i + (j + 0.5) / 4; d += `M${pt(R0, x)}L${pt(Math.min(198, R0 + 5 + (v / LIMIT) * (RL - R0 - 5)), x)}`; }
     out.push(g('path', { class: `bar ${lv}${on ? ' sel' : ''}`, d }));
-    if (on) out.push(g('path', { class: 'pick', d: `M${pt(R0 - 3, i)}A${R0 - 3} ${R0 - 3} 0 0 1 ${pt(R0 - 3, i + 1)}` }));
-    if (!(i % 6)) { const [x, y] = pt(106, i).split(' '); out.push(g('text', { class: 'mark', x, y }, String(i).padStart(2, '0'))); }
+    if (!(i % 6)) { const [x, y] = pt(104, i).split(' '); out.push(g('text', { class: 'mark', x, y }, String(i).padStart(2, '0'))); }
+    const wedge = (r, R) => `M${pt(r, i)}L${pt(R, i)}A${R} ${R} 0 0 1 ${pt(R, i + 1)}L${pt(r, i + 1)}A${r} ${r} 0 0 0 ${pt(r, i)}Z`;
+    if (on) { const [x, y] = pt(124, i + 0.5).split(' '); top.push(g('path', { class: 'pick', d: wedge(R0 - 2, 198) }), g('path', { class: 'tab', d: wedge(113, R0 - 1) }), g('text', { class: 'tabtext', x, y }, String(i).padStart(2, '0'))); }
     if (k >= 0) { const hit = g('path', { class: 'hit', d: `M${pt(R0 - 20, i)}L${pt(199, i)}A199 199 0 0 1 ${pt(199, i + 1)}L${pt(R0 - 20, i + 1)}Z` }); hit.append(g('title', {}, `${String(i).padStart(2, '0')}:00 ${WORD[lv]}`)); hit.onclick = () => { pick = k; render(); }; out.push(hit); }
   }
   const sr = wx?.daily?.sunrise?.[0], ss = wx?.daily?.sunset?.[0];
@@ -152,9 +153,24 @@ function drawDial(hs, wx, n) {
   const has = Number.isFinite(n?.gust), v = val(n), t = Number.isFinite(v) ? speed(v, $('unit').value).split(' ') : null;
   out.push(g('text', { class: 'lab', x: 200, y: 150 }, n && !has ? 'Wind' : 'Gusts'), g('text', { class: 'big', x: 200, y: 200 }, t ? t[0] : '--'), g('text', { class: 'lab', x: 200, y: 246 }, t ? t[1] : spot && state.wx == null ? 'Scanning' : 'No data'));
   if (Number.isFinite(n?.dir)) out.push(g('path', { class: 'needle', d: 'M200 128l-7 -15l7 4l7 -4z', transform: `rotate(${n.dir} 200 200)` })); // sits where the wind comes from, pointing downwind
-  $('dial').replaceChildren(...out);
+  $('dial').replaceChildren(...out.filter((e) => !e.matches('.hit')), ...top, ...out.filter((e) => e.matches('.hit')));
 }
 
+function drawDays(wx, o, T) {
+  const days = dayOverview(wx.all.map((h) => ({ ...h, level: assessWeather(h, o).level })), wx.tz, Date.now() / 1000);
+  const TEXT = { unknown: 'Not confirmed', caution: 'Only with caution', no: "Don't fly" };
+  const rows = days.map((d, i) => {
+    const row = el('li'), top = el('div', null, 'top'), name = el('b', i ? new Date(d.t * 1000).toLocaleDateString('en-GB', { weekday: 'long', timeZone: wx.tz }) : 'Tomorrow');
+    name.append(el('small', new Date(d.t * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: wx.tz })));
+    top.append(name, el('span', d.window ? `Best ${T(d.window.start)}–${T(d.window.end)}` : TEXT[d.best], 'verdict ' + d.best));
+    const facts = [d.temp && `${Math.round(d.temp[0])} to ${Math.round(d.temp[1])} °C`, d.gust != null ? `Gusts to ${speed(d.gust, o.unit)}` : d.wind != null && `Wind to ${speed(d.wind, o.unit)}`, d.rain != null && (d.rain >= 0.1 ? `Rain ${d.rain.toFixed(1)} mm` : 'Dry'), !d.complete && 'Part of the day only'].filter(Boolean);
+    const info = el('p', null, 'facts'); info.append(...facts.map((f) => el('span', f)));
+    const strip = el('div', null, 'strip'); strip.setAttribute('aria-hidden', 'true'); strip.append(...d.cells.map((l) => el('i', null, l || 'none')));
+    row.append(top, info, strip); return row;
+  });
+  const list = el('ol'), scale = el('div', null, 'dayscale'); list.append(...rows); scale.setAttribute('aria-hidden', 'true'); scale.append(...['00:00', '06:00', '12:00', '18:00', '24:00'].map((t) => el('span', t)));
+  $('days').hidden = !rows.length; $('days').replaceChildren(el('h2', `Next ${rows.length === 1 ? 'day' : rows.length + ' days'}`), list, scale);
+}
 function render() {
   const o = opts(), { wx, pending, air, sources } = state;
   let wl = 'unknown', when = '';
@@ -163,7 +179,11 @@ function render() {
     const T = (t) => new Date(t * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: wx.tz });
     const hs = wx.hours.map((h, i) => ({ ...h, ...assessWeather(i ? h : { ...wx.now, t: h.t }, o) })), n = pick ? wx.hours[pick] : wx.now;
     when = pick ? T(n.t) : ''; $('hour').max = hs.length - 1; $('hour').value = pick; $('hour').setAttribute('aria-valuetext', when || 'Now');
-    $('hourlabel').textContent = pick ? `Showing ${when}` : 'Now. Slide to look ahead';
+    const zone = wx.tz === 'UTC' ? ' UTC' : '', date = (t) => new Date(t * 1000).toLocaleDateString('en-CA', { timeZone: wx.tz }), nowT = Date.now() / 1000;
+    $('time').style.setProperty('--p', pick / (hs.length - 1 || 1)); $('time').style.setProperty('--n', hs.length - 1 || 1);
+    $('bubble').replaceChildren(el('b', (pick ? T(n.t) : T(nowT)) + zone), el('span', pick ? (date(n.t) === date(nowT) ? 'today' : 'tomorrow') : 'now'));
+    $('track').replaceChildren(...hs.map((h, i) => el('i', null, h.level + (i === pick ? ' sel' : ''))));
+    $('scale').replaceChildren(...hs.flatMap((h, i) => { if (Math.floor(clock(h.t, wx.tz)) % 6) return []; const e = el('span', T(h.t)); e.style.setProperty('--k', i / (hs.length - 1)); return e; }));
     const list = [...assessWeather(n, o).reasons]; if (n.kp == null) list.push({ level: 'unknown', text: 'Geomagnetic (GPS) data is unavailable' });
     wl = worst(list.map((r) => r.level)); pill('wxlevel', wl); reasons('wxreasons', list, 'Everything is within safe limits for your drone');
     const x = (v, u, d = 0) => (Number.isFinite(v) ? v.toFixed(d) + u : 'No data'), W = (v) => (Number.isFinite(v) ? speed(v, o.unit) : 'No data');
@@ -173,8 +193,8 @@ function render() {
     fill('corners', [[`Wind${from ? ' ' + from : ''}`, W(n.wind)], ['At 120 m', W(n.wind120)], ['Temperature', x(n.temp, ' °C')], ['Rain chance', x(n.pop, '%')]]);
     fill('tiles', [['Gust margin', Number.isFinite(n.gust) ? (n.gust < LIMIT ? speed(LIMIT - n.gust, o.unit) : 'None') : 'No data'], ['Rain', x(n.precip, ' mm', 1)], ['Visibility', x(n.vis == null ? NaN : n.vis / 1000, ' km')], ['Cloud', x(n.cloud, '%')], ['Kp index', x(n.kp ?? NaN, '', 1)], ['Sunset', wx.daily?.sunset?.[i] ? T(wx.daily.sunset[i]) : 'None']]);
     const win = flightWindows(hs); $('windows').replaceChildren(...(win.length ? ['Best weather: ', el('b', win.map((w) => `${T(w.start)}–${T(w.end)}`).join(', ')), wx.tz === 'UTC' ? ' UTC' : ' local time'] : [n.backup ? 'The backup forecast cannot confirm clear hours.' : 'No fully clear weather window in the next 24 hours.']));
-    drawDial(hs, wx, n);
-  } else { $('corners').replaceChildren(); drawDial(null, null, null); pill('wxlevel', 'unknown'); reasons('wxreasons', [{ level: 'unknown', text: wx === false ? 'Weather could not be loaded. Do not rely on this check.' : spot ? 'Loading weather…' : 'Waiting for a location' }]); }
+    drawDial(hs, wx, n); drawDays(wx, o, T);
+  } else { for (const id of ['corners', 'bubble', 'track', 'scale', 'windows']) $(id).replaceChildren(); $('days').hidden = true; drawDial(null, null, null); pill('wxlevel', 'unknown'); reasons('wxreasons', [{ level: 'unknown', text: wx === false ? 'Weather could not be loaded. Do not rely on this check.' : spot ? 'Loading weather…' : 'Waiting for a location' }]); }
 
   const list = [...new Map((air || []).map((r) => [r.text, r])).values()], failed = (sources || []).filter((s) => !s.ok && !/Open-Meteo|MET Norway|NOAA|^Country/.test(s.label));
   if (!spot) list.push({ level: 'unknown', text: 'Waiting for a location' });
