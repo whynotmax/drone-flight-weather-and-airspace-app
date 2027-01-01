@@ -258,6 +258,7 @@ $('search').onsubmit = async (e) => {
 const again = () => { if (spot) check(spot.lat, spot.lon, spot.name, false, undefined, undefined, spot.tz); };
 $('plus').checked = store.get('plus') === '1'; $('plus').onchange = () => { store.set('plus', $('plus').checked ? '1' : ''); again(); };
 $('unit').value = store.get('unit') || 'kmh'; $('unit').onchange = () => { store.set('unit', $('unit').value); render(); };
+$('clicks').checked = store.get('clicks') === '1'; $('clicks').onchange = () => { store.set('clicks', $('clicks').checked ? '1' : ''); wakeAudio(); };
 const bright = () => document.documentElement.classList.toggle('bright', $('bright').checked);
 $('bright').checked = store.get('bright') === '1'; bright(); $('bright').onchange = () => { store.set('bright', $('bright').checked ? '1' : ''); bright(); };
 $('back').onclick = () => openDay(0);
@@ -277,25 +278,45 @@ function jump(h) {
   const start = Math.floor(clock((day ? state.days[day - 1].hours : state.wx.hours)[0].t, state.wx.tz)), k = Math.floor((h - start + 24) % 24);
   choose(k > last() && k - last() > 24 - k ? 0 : k);
 }
-pad.addEventListener('touchstart', (e) => { if (state.wx && e.touches.length === 1 && at(e.touches[0]).r > HUB) e.preventDefault(); }, { passive: false });
-pad.onpointerdown = (e) => {
-  const p = at(e); if (!state.wx || drag || p.r < HUB || e.button) return;
-  drag = { id: e.pointerId, h: p.h, pos: pick + 0.5, x: e.clientX, y: e.clientY, moved: false }; pad.setPointerCapture(e.pointerId); pad.classList.add('held');
-};
-pad.onpointermove = (e) => {
-  const p = at(e); if (!drag) { pad.style.cursor = state.wx && p.r > HUB ? 'grab' : ''; return; }
-  if (e.pointerId !== drag.id) return;
-  if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return; // a tap, so far
+// Gear feel: a light tick for every bar that passes (four an hour), a firmer one on the hour, a thud at either end.
+// Android vibrates. Apple gives websites no vibration, apart from a side effect of switches that only some iOS versions have; the click sound covers the rest.
+let audio = null, lastTick = 0, iosTick = null;
+if (!navigator.vibrate && 'ontouchstart' in window) { iosTick = el('label'); const i = el('input'); i.type = 'checkbox'; i.setAttribute('switch', ''); i.tabIndex = -1; iosTick.hidden = true; iosTick.setAttribute('aria-hidden', 'true'); iosTick.append(i); document.body.append(iosTick); }
+function wakeAudio() { if (!$('clicks').checked) return; try { audio ||= new (window.AudioContext || window.webkitAudioContext)(); if (audio.state !== 'running') audio.resume(); } catch {} }
+function tick(kind) { // 0 = tooth, 1 = hour, 2 = end stop
+  const t = performance.now(); if (!kind && t - lastTick < 28) return; lastTick = t;
+  if (navigator.vibrate) navigator.vibrate([10, 20, 45][kind]); else if (kind) iosTick?.click();
+  if (!$('clicks').checked || audio?.state !== 'running') return;
+  const o = audio.createOscillator(), g = audio.createGain(), n = audio.currentTime, len = [0.012, 0.022, 0.06][kind];
+  o.type = 'square'; o.frequency.setValueAtTime([2600, 1700, 320][kind], n); o.frequency.exponentialRampToValueAtTime([900, 500, 90][kind], n + len);
+  g.gain.setValueAtTime([0.05, 0.13, 0.2][kind], n); g.gain.exponentialRampToValueAtTime(0.0001, n + len); o.connect(g).connect(audio.destination); o.start(n); o.stop(n + len);
+}
+function grab(e) {
+  const p = at(e); if (!state.wx || drag || p.r < HUB) return false;
+  drag = { h: p.h, pos: pick + 0.5, x: e.clientX, y: e.clientY, moved: false }; pad.classList.add('held'); wakeAudio(); return true;
+}
+function move(e) {
+  const p = at(e); if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return; // a tap, so far
   drag.moved = true;
   if (p.r < 25) { drag.h = null; return; } // the angle means nothing at the centre
+  const was = drag.pos, end = last() + 1, inside = (v) => v > 0 && v < end;
   if (drag.h != null) drag.pos += turn(p.h, drag.h); // keeps counting past the ends, so it never skips from the last hour to the first
-  drag.h = p.h; choose(Math.floor(drag.pos)); glide();
-};
-pad.onpointerup = pad.onpointercancel = (e) => {
-  if (!drag || e.pointerId !== drag.id) return;
-  const d = drag; drag = null; pad.classList.remove('held');
-  if (d.moved) { store.set('dragged', '1'); $('hint').hidden = true; glide(); } else if (e.type === 'pointerup') jump(d.h);
-};
+  drag.h = p.h;
+  if (inside(was) && !inside(drag.pos)) tick(2); else if (inside(drag.pos)) { if (Math.floor(was) !== Math.floor(drag.pos)) tick(1); else if (Math.floor(was * 4) !== Math.floor(drag.pos * 4)) tick(0); }
+  choose(Math.floor(drag.pos)); glide();
+}
+function release(tapped) {
+  const d = drag; drag = null; pad.classList.remove('held'); wakeAudio();
+  if (d.moved) { store.set('dragged', '1'); $('hint').hidden = true; glide(); } else if (tapped) { const old = pick; jump(d.h); if (pick !== old) tick(1); }
+}
+// Fingers use plain touch events, which behave the same on every phone. Mice and pens use pointer events.
+let finger = null; const mine = (e) => [...e.changedTouches].find((t) => t.identifier === finger);
+pad.addEventListener('touchstart', (e) => { if (drag) { e.preventDefault(); return; } const t = e.changedTouches[0]; if (e.touches.length === 1 && grab(t)) { finger = t.identifier; e.preventDefault(); } }, { passive: false });
+pad.addEventListener('touchmove', (e) => { if (!drag) return; e.preventDefault(); const t = mine(e); if (t) move(t); }, { passive: false });
+for (const end of ['touchend', 'touchcancel']) pad.addEventListener(end, (e) => { if (drag && mine(e)) { finger = null; release(end === 'touchend'); } });
+pad.onpointerdown = (e) => { if (e.pointerType !== 'touch' && !e.button && grab(e)) pad.setPointerCapture(e.pointerId); };
+pad.onpointermove = (e) => { if (e.pointerType === 'touch') return; if (drag) move(e); else pad.style.cursor = state.wx && at(e).r > HUB ? 'grab' : ''; };
+pad.onpointerup = pad.onpointercancel = (e) => { if (e.pointerType !== 'touch' && drag) release(e.type === 'pointerup'); };
 const recent = () => { try { return JSON.parse(store.get('recent')) || []; } catch { return []; } };
 function places() { $('places').replaceChildren(...recent().map((p) => { const b = el('button', p.name); b.onclick = () => check(p.lat, p.lon, p.name, true, undefined, undefined, p.tz); return b; })); }
 function remember(p) { store.set('recent', JSON.stringify([p, ...recent().filter((r) => r.name !== p.name)].slice(0, 8))); places(); }
@@ -336,4 +357,4 @@ $('aip').value = store.get('aip'); $('save').onclick = () => { store.set('aip', 
 document.addEventListener('click', (e) => { if (!e.target.closest('header')) $('results').hidden = true; });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && spot && Date.now() - spot.at > 600000) spot.name === 'Your location' ? locate() : check(spot.lat, spot.lon, spot.name, false, undefined, undefined, spot.tz); });
 render(); locate();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((r) => document.addEventListener('visibilitychange', () => { if (!document.hidden) r.update().catch(() => {}); })).catch(() => {});

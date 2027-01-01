@@ -73,3 +73,8 @@ test('next days', () => {
   const w = l.fromMet({ properties: { timeseries: [{ ...step, time: new Date(t0 * 1000).toISOString(), data: { ...step.data, next_1_hours: step.data.next_6_hours } }, step] } }, 52, 13, tz);
   assert.equal(w.hourly.time.length, 7); assert.equal(w.hourly.precipitation[0], 6); assert.equal(w.hourly.precipitation[3], 1); assert.equal(w.hourly.time[6], t0 + 6 * 3600);
 });
+
+test('version shown in the app matches the cached version', async () => {
+  const { readFileSync } = await import('node:fs'), v = (f, re) => readFileSync(new URL(f, import.meta.url), 'utf8').match(re)?.[1];
+  assert.equal(v('index.html', /Version (\d+)/), v('sw.js', /drone-check-(\d+)/));
+});
