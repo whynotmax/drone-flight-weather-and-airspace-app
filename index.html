@@ -12,6 +12,7 @@
 <main>
 <div class="col">
 <section id="hero" class="unknown"><div aria-live="polite"><p id="place">No location yet</p><h1 id="headline">Where are you flying?</h1><p id="sub">Use your location, search anywhere in the world, or tap the map.</p></div>
+<div id="ask"><button id="askbtn" type="button">Use my location</button><div id="askhelp" role="status" hidden></div></div>
 <div id="get" hidden><button id="getbtn" type="button"></button><p id="getinfo" class="small" role="status"></p></div>
 <div id="viewbar" hidden><b id="viewday"></b><button id="back" type="button">Back to now</button></div>
 <input id="hour" type="range" min="0" max="23" value="0" disabled aria-label="Time to check, over the next 24 hours">
@@ -32,5 +33,5 @@
 <label class="row">Bright screen for sunlight<input type="checkbox" id="bright" role="switch"></label>
 <label for="aip">OpenAIP key, for controlled airspace in other countries</label><div class="key"><input id="aip" type="password" autocomplete="off" placeholder="Free key from openaip.net"><button id="save" type="button">Save</button></div><p class="small">Stored only on this device.</p></details></section>
 </div></main>
-<footer class="small">For planning only. This is not permission to fly, and temporary restrictions may be missing. Weather by <a href="https://open-meteo.com/">Open-Meteo</a> (CC BY 4.0) with MET Norway as backup, geomagnetic data by NOAA, map and sites © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, airports by OurAirports, Swedish zones by LFV (CC BY 4.0), Danish zones by Trafikstyrelsen.<br>Version 10</footer>
+<footer class="small">For planning only. This is not permission to fly, and temporary restrictions may be missing. Weather by <a href="https://open-meteo.com/">Open-Meteo</a> (CC BY 4.0) with MET Norway as backup, geomagnetic data by NOAA, map and sites © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, airports by OurAirports, Swedish zones by LFV (CC BY 4.0), Danish zones by Trafikstyrelsen.<br>Version 11</footer>
 <script src="vendor/leaflet.js"></script><script type="module" src="app.js"></script></body></html>

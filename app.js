@@ -227,7 +227,7 @@ function render() {
   } else if (spot && !pending && !state.needs) $('rules').replaceChildren(el('li', 'Country could not be detected. Look up the local aviation authority before flying.'));
   $('scope').classList.toggle('scan', !!spot && (!!pending || !!state.loading));
   $('fix').textContent = spot ? `${Math.abs(spot.lat).toFixed(4)}° ${spot.lat < 0 ? 'S' : 'N'}  ${Math.abs(spot.lon).toFixed(4)}° ${spot.lon < 0 ? 'W' : 'E'}` : 'No position';
-  if (!spot) return;
+  $('ask').hidden = !!spot; if (!spot) return;
   const total = worst([wl, al]); $('hero').className = pending && total !== 'no' ? 'unknown' : total;
   const closed = al === 'no' && list.find((r) => r.level === 'no').text.replace(/ \(official zone\)/, '').replace(/\.$/, ''); // good weather never helps where the airspace is closed
   $('headline').textContent = closed ? "Don't fly here" : total === 'no' ? (when ? `Don't fly at ${when}` : "Don't fly right now") : pending ? 'Checking…' : { ok: 'Good to fly', caution: 'Fly with caution', unknown: 'Not fully checked' }[total] + (when ? ` at ${when}` : '');
@@ -242,16 +242,30 @@ function render() {
   }
 }
 
+const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const HELP = IOS ? ['Open the iPhone Settings app, then Privacy & Security, then Location Services. Turn it on.', 'In the list below, open Safari Websites (or your browser) and choose While Using the App.', 'Come back here, reload the page, tap Use my location and choose Allow.', 'Still blocked? In Safari, open the menu in the address bar, then the settings for this website, and set Location to Ask or Allow.']
+  : ['Tap the icon to the left of the web address, then Permissions, and allow Location.', 'Check that location is turned on for your phone and for this browser.', 'Reload the page and tap Use my location.'];
 function locate() {
   if (!navigator.geolocation) return say('Location is not supported in this browser. Search for a place instead.');
-  if (!spot) { $('headline').textContent = 'Finding you…'; $('sub').textContent = 'Allow location access if asked.'; }
-  const before = run;
-  navigator.geolocation.getCurrentPosition((p) => { if (run === before) check(p.coords.latitude, p.coords.longitude, 'Your location', true, p.coords.accuracy); },
-    (e) => { if (run === before) say(e.code === 1 ? 'Location is blocked. Allow it in your browser settings, or search for a place.' : 'Could not get your location. Try again outdoors, or search for a place.'); },
+  if (!spot) { $('headline').textContent = 'Finding you…'; $('sub').textContent = 'Choose Allow if your phone asks for your location.'; }
+  $('askhelp').hidden = true; $('askbtn').textContent = 'Finding you…';
+  const before = run, done = () => { $('askbtn').textContent = 'Use my location'; };
+  navigator.geolocation.getCurrentPosition((p) => { done(); store.set('located', '1'); if (run === before) check(p.coords.latitude, p.coords.longitude, 'Your location', true, p.coords.accuracy); },
+    (e) => {
+      done(); if (run !== before) return;
+      if (e.code !== 1) return say('Could not get your location. Try again outdoors, or search for a place.');
+      store.set('located', ''); say('Your phone is blocking location for this page. You can still search for a place or tap the map.');
+      const list = el('ol'); list.append(...HELP.map((t) => el('li', t))); $('askhelp').replaceChildren(el('p', 'To allow it:'), list); $('ask').hidden = $('askhelp').hidden = false;
+    },
     { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
 }
+// Phones only ask reliably after a tap, so a first visit shows a button. Later visits start by themselves.
+async function start() {
+  const p = await navigator.permissions?.query({ name: 'geolocation' }).catch(() => null);
+  if (!spot && p?.state !== 'denied' && (p?.state === 'granted' || store.get('located') === '1')) locate();
+}
 function say(t) { if (!spot) $('headline').textContent = 'Where are you flying?'; $('sub').textContent = t; }
-$('locate').onclick = locate;
+$('locate').onclick = $('askbtn').onclick = locate;
 $('search').onsubmit = async (e) => {
   e.preventDefault(); const q = $('q').value.trim(), box = $('results'); if (!q) return; box.hidden = false;
   try {
@@ -360,5 +374,5 @@ $('file').onchange = async () => {
 $('aip').value = store.get('aip'); $('save').onclick = () => { store.set('aip', $('aip').value.trim()); again(); };
 document.addEventListener('click', (e) => { if (!e.target.closest('header')) $('results').hidden = true; });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && spot && Date.now() - spot.at > 600000) spot.name === 'Your location' ? locate() : check(spot.lat, spot.lon, spot.name, false, undefined, undefined, spot.tz); });
-render(); locate();
+render(); start();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((r) => document.addEventListener('visibilitychange', () => { if (!document.hidden) r.update().catch(() => {}); })).catch(() => {});
