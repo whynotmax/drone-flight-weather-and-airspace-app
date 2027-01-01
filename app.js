@@ -154,7 +154,7 @@ function drawDial(hs, wx, n, sr, ss, label) {
   const num = g('text', { class: 'big', x: 200, y: label ? 223 : 200 }, t ? t[0] : label ? 'No data' : '--'); if (t) num.append(g('tspan', { class: 'unit', dx: 5 }, t[1]));
   out.push(num, g('text', { class: 'lab', x: 200, y: 252 }, n ? (has ? 'Gusts' : 'Wind') : spot && state.wx == null ? 'Scanning' : 'No data'));
   if (Number.isFinite(n?.dir)) out.push(g('path', { class: 'needle', d: 'M200 128l-7 -15l7 4l7 -4z', transform: `rotate(${n.dir} 200 200)` })); // sits where the wind comes from, pointing downwind
-  $('dial').replaceChildren(...out, ...top);
+  const marker = g('g', { class: 'marker' }); marker.append(...top); $('dial').replaceChildren(...out, marker); glide();
 }
 
 function openDay(i) { // start at the day's best period, or else at its first least-bad daylight hour
@@ -263,26 +263,39 @@ $('bright').checked = store.get('bright') === '1'; bright(); $('bright').onchang
 $('back').onclick = () => openDay(0);
 $('hour').oninput = () => { pick = +$('hour').value; render(); }; // hidden, for keyboards and screen readers
 
-// Drag the marker round the dial. A touch that starts anywhere else still scrolls the page, and a tap jumps to that hour.
-const pad = $('pad'); let drag = null, dragged = false;
+// The dial turns like a wheel: grab it anywhere outside the middle and the marker moves by the same angle as the finger.
+// A tap jumps to that hour. Touches in the middle still scroll the page.
+const pad = $('pad'), HUB = 60; let drag = null;
 const at = (e) => { const b = $('dial').getBoundingClientRect(), x = ((e.clientX - b.left) / b.width) * 400 - 200, y = ((e.clientY - b.top) / b.height) * 400 - 200; return { r: Math.hypot(x, y), h: ((Math.atan2(x, -y) / (2 * Math.PI)) * 24 + 24) % 24 }; };
 const turn = (a, b) => ((a - b + 36) % 24) - 12; // shortest way round, in hours
-const first = () => Math.floor(clock((day ? state.days[day - 1].hours : state.wx.hours)[0].t, state.wx.tz));
-const onMarker = (p) => state.wx && p.r > 92 && Math.abs(turn(p.h, first() + pick + 0.5)) < 1.6;
-const choose = (pos) => { const k = Math.min(+$('hour').max, Math.max(0, Math.floor(pos))); if (k !== pick) { pick = k; render(); } };
-const jump = (p) => { let k = (p.h - first() + 24) % 24; const max = +$('hour').max + 1; if (k >= max) k = k - max < 24 - k ? max - 0.5 : 0; choose(k); return k; };
-pad.addEventListener('touchstart', (e) => { if (e.touches.length === 1 && onMarker(at(e.touches[0]))) e.preventDefault(); }, { passive: false });
+const last = () => +$('hour').max, choose = (k) => { k = Math.min(last(), Math.max(0, k)); if (k !== pick) { pick = k; render(); } };
+function glide() { // between hours the marker follows the finger, and settles on the hour when let go
+  const m = document.querySelector('#dial .marker'); if (!m) return;
+  m.style.transform = drag?.moved ? `rotate(${(Math.min(last() + 1, Math.max(0, drag.pos)) - pick - 0.5) * 15}deg)` : '';
+}
+function jump(h) {
+  const start = Math.floor(clock((day ? state.days[day - 1].hours : state.wx.hours)[0].t, state.wx.tz)), k = Math.floor((h - start + 24) % 24);
+  choose(k > last() && k - last() > 24 - k ? 0 : k);
+}
+pad.addEventListener('touchstart', (e) => { if (state.wx && e.touches.length === 1 && at(e.touches[0]).r > HUB) e.preventDefault(); }, { passive: false });
 pad.onpointerdown = (e) => {
-  dragged = false; const p = at(e), grab = onMarker(p); if (!state.wx || p.r < 92 || e.button || !(grab || e.pointerType === 'mouse')) return;
-  drag = { h: p.h, pos: grab ? pick + 0.5 : jump(p) }; dragged = true; pad.setPointerCapture(e.pointerId); pad.classList.add('held');
+  const p = at(e); if (!state.wx || drag || p.r < HUB || e.button) return;
+  drag = { id: e.pointerId, h: p.h, pos: pick + 0.5, x: e.clientX, y: e.clientY, moved: false }; pad.setPointerCapture(e.pointerId); pad.classList.add('held');
 };
 pad.onpointermove = (e) => {
-  const p = at(e); if (!drag) { pad.style.cursor = state.wx && p.r > 92 ? 'grab' : ''; return; }
-  if (p.r < 25) return; // the angle means nothing near the centre
-  drag.pos += turn(p.h, drag.h); drag.h = p.h; choose(drag.pos); // keeps counting past the ends, so it never skips from the last hour to the first
+  const p = at(e); if (!drag) { pad.style.cursor = state.wx && p.r > HUB ? 'grab' : ''; return; }
+  if (e.pointerId !== drag.id) return;
+  if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return; // a tap, so far
+  drag.moved = true;
+  if (p.r < 25) { drag.h = null; return; } // the angle means nothing at the centre
+  if (drag.h != null) drag.pos += turn(p.h, drag.h); // keeps counting past the ends, so it never skips from the last hour to the first
+  drag.h = p.h; choose(Math.floor(drag.pos)); glide();
 };
-pad.onpointerup = pad.onpointercancel = () => { if (drag) { store.set('dragged', '1'); $('hint').hidden = true; } drag = null; pad.classList.remove('held'); };
-pad.onclick = (e) => { const p = at(e); if (!dragged && state.wx && p.r > 92) jump(p); };
+pad.onpointerup = pad.onpointercancel = (e) => {
+  if (!drag || e.pointerId !== drag.id) return;
+  const d = drag; drag = null; pad.classList.remove('held');
+  if (d.moved) { store.set('dragged', '1'); $('hint').hidden = true; glide(); } else if (e.type === 'pointerup') jump(d.h);
+};
 const recent = () => { try { return JSON.parse(store.get('recent')) || []; } catch { return []; } };
 function places() { $('places').replaceChildren(...recent().map((p) => { const b = el('button', p.name); b.onclick = () => check(p.lat, p.lon, p.name, true, undefined, undefined, p.tz); return b; })); }
 function remember(p) { store.set('recent', JSON.stringify([p, ...recent().filter((r) => r.name !== p.name)].slice(0, 8))); places(); }
