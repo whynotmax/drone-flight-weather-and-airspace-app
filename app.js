@@ -175,11 +175,11 @@ function drawDays(wx, o, T, days) {
     btn.type = 'button'; btn.setAttribute('aria-pressed', day === i + 1); btn.onclick = () => openDay(i + 1); btn.append(top, info, strip); row.append(btn); return row;
   });
   const list = el('ol'), scale = el('div', null, 'dayscale'); list.append(...rows); scale.setAttribute('aria-hidden', 'true'); scale.append(...['00:00', '06:00', '12:00', '18:00', '24:00'].map((t) => el('span', t)));
-  $('days').hidden = !rows.length; $('days').replaceChildren(el('h2', `Next ${rows.length === 1 ? 'day' : rows.length + ' days'}`), el('p', 'Tap a day to see it hour by hour.', 'small'), list, scale);
+  $('days').hidden = !rows.length; $('days').replaceChildren(el('h2', `Weather for the next ${rows.length === 1 ? 'day' : rows.length + ' days'}`), el('p', 'This is the weather only. Airspace rules say don\'t fly here on any of these days.', 'airnote'), el('p', 'Tap a day to see it hour by hour.', 'small'), list, scale);
 }
 function render() {
   const o = opts(), { wx, pending, air, sources } = state;
-  let wl = 'unknown', when = '';
+  let wl = 'unknown', when = '', calm = '';
   $('hour').disabled = !wx;
   if (wx) {
     const T = (t) => new Date(t * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: wx.tz });
@@ -200,7 +200,8 @@ function render() {
     const fill = (id, rows) => $(id).replaceChildren(...rows.map(([k, v]) => { const d = el('div'); d.append(el('dt', k), el('dd', v)); return d; }));
     fill('corners', [[`Wind${from ? ' ' + from : ''}`, W(n.wind)], ['At 120 m', W(n.wind120)], ['Temperature', x(n.temp, ' °C')], ['Rain chance', x(n.pop, '%')]]);
     fill('tiles', [['Gust margin', Number.isFinite(n.gust) ? (n.gust < LIMIT ? speed(LIMIT - n.gust, o.unit) : 'None') : 'No data'], ['Rain', x(n.precip, ' mm', 1)], ['Visibility', x(n.vis == null ? NaN : n.vis / 1000, ' km')], ['Cloud', x(n.cloud, '%')], ['Kp index', x(n.kp ?? NaN, '', 1)], ['Sunset', wx.daily?.sunset?.[i] ? T(wx.daily.sunset[i]) : 'None']]);
-    const win = flightWindows(hs); $('windows').replaceChildren(...(win.length ? ['Best weather: ', el('b', win.map((w) => `${T(w.start)}–${T(w.end)}`).join(', ')), wx.tz === 'UTC' ? ' UTC' : ' local time'] : [n.backup ? 'The backup forecast cannot confirm clear hours.' : `No fully clear weather window ${day ? 'on this day' : 'in the next 24 hours'}.`]));
+    const win = flightWindows(hs); calm = win.map((w) => `${T(w.start)}–${T(w.end)}`).join(', ');
+    $('windows').replaceChildren(...(win.length ? ['Best weather: ', el('b', calm), wx.tz === 'UTC' ? ' UTC' : ' local time'] : [n.backup ? 'The backup forecast cannot confirm clear hours.' : `No fully clear weather window ${day ? 'on this day' : 'in the next 24 hours'}.`]));
     const span = day ? `on ${new Date(shown[0].t * 1000).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: wx.tz })}` : 'over the next 24 hours';
     $('hint').hidden = store.get('dragged') === '1'; $('viewbar').hidden = !day; $('viewday').textContent = day ? span.slice(3) : '';
     $('hour').setAttribute('aria-label', `Time to check, ${span}`); $('dial').setAttribute('aria-label', `Gusts ${span}, with the drone's limit`);
@@ -228,8 +229,11 @@ function render() {
   $('fix').textContent = spot ? `${Math.abs(spot.lat).toFixed(4)}° ${spot.lat < 0 ? 'S' : 'N'}  ${Math.abs(spot.lon).toFixed(4)}° ${spot.lon < 0 ? 'W' : 'E'}` : 'No position';
   if (!spot) return;
   const total = worst([wl, al]); $('hero').className = pending && total !== 'no' ? 'unknown' : total;
-  $('headline').textContent = total === 'no' ? (when ? `Don't fly at ${when}` : "Don't fly here now") : pending ? 'Checking…' : { ok: 'Good to fly', caution: 'Fly with caution', unknown: 'Not fully checked' }[total] + (when ? ` at ${when}` : '');
-  $('sub').textContent = `Weather: ${WORD[wl]}. Airspace: ${WORD[al]}.`;
+  const closed = al === 'no' && list.find((r) => r.level === 'no').text.replace(/ \(official zone\)/, '').replace(/\.$/, ''); // good weather never helps where the airspace is closed
+  $('headline').textContent = closed ? "Don't fly here" : total === 'no' ? (when ? `Don't fly at ${when}` : "Don't fly right now") : pending ? 'Checking…' : { ok: 'Good to fly', caution: 'Fly with caution', unknown: 'Not fully checked' }[total] + (when ? ` at ${when}` : '');
+  $('sub').textContent = closed ? `${closed}. Weather${when ? ` at ${when}` : ' now'}: ${WORD[wl]}.` : `Weather: ${WORD[wl]}. Airspace: ${WORD[al]}.`;
+  $('hero').classList.toggle('closed', !!closed); if (closed) document.querySelectorAll('.verdict.ok').forEach((e) => { e.textContent = e.textContent.replace('Best', 'Calm'); });
+  if (closed && calm) $('windows').textContent = `The weather would suit ${calm}, but airspace rules say don't fly here.`;
   const need = state.needs; $('get').hidden = !need; document.querySelectorAll('.needs').forEach((e) => { e.hidden = !!need; });
   if (state.loading) { $('headline').textContent = 'Checking…'; $('sub').textContent = `Getting the latest official zones for ${nameOf(state.loading)}…`; }
   if (need) {

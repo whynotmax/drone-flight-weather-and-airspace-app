@@ -76,3 +76,4 @@ h1{font-weight:300;letter-spacing:-.025em;text-shadow:0 0 calc(var(--glow)*28px)
 .strip i{flex:1;background:var(--line)}.strip .ok{background:var(--ok)}.strip .caution{background:var(--caution)}.strip .no{background:var(--no)}.strip .unknown{background:var(--unknown)}
 #corners{margin-bottom:22px}
 #dial .marker{transform-box:view-box;transform-origin:200px 200px;transition:transform .16s ease-out}#scope:has(.held) .marker{transition:none}@media(prefers-reduced-motion:reduce){#dial .marker{transition:none}}
+.airnote{display:none;margin:6px 0;padding:10px 14px;background:var(--raise);border-left:3px solid var(--no)}.closed .airnote{display:block}.closed .verdict{color:var(--mute)}.closed .strip{opacity:.45}
