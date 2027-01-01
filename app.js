@@ -133,7 +133,7 @@ const pt = (r, h) => { const a = (h / 24) * 2 * Math.PI - Math.PI / 2; return [2
 const arc = (r, a, b) => `M${pt(r, a)}A${r} ${r} 0 ${b - a > 12 ? 1 : 0} 1 ${pt(r, b)}`;
 const R0 = 136, RL = 180, LIMIT = 10.7; // inner radius, radius of the limit ring, m/s
 function clock(t, tz) { const [h, m] = new Date(t * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: tz }).split(':').map(Number); return h + m / 60; }
-function drawDial(hs, wx, n, sr, ss) {
+function drawDial(hs, wx, n, sr, ss, label) {
   const g = (k, a, body) => { const e = document.createElementNS('http://www.w3.org/2000/svg', k); for (const x in a) e.setAttribute(x, a[x]); if (body != null) e.textContent = body; return e; }, out = [], top = [];
   const val = (h) => (Number.isFinite(h?.gust) ? h.gust : h?.wind);
   out.push(g('circle', { class: 'face', cx: 200, cy: 200, r: R0 - 6 }), g('circle', { class: 'limit', cx: 200, cy: 200, r: RL }), g('circle', { class: 'rim', cx: 200, cy: 200, r: 92 }));
@@ -145,14 +145,16 @@ function drawDial(hs, wx, n, sr, ss) {
     out.push(g('path', { class: `bar ${lv}${on ? ' sel' : ''}`, d }));
     if (!(i % 6)) { const [x, y] = pt(104, i).split(' '); out.push(g('text', { class: 'mark', x, y }, String(i).padStart(2, '0'))); }
     const wedge = (r, R) => `M${pt(r, i)}L${pt(R, i)}A${R} ${R} 0 0 1 ${pt(R, i + 1)}L${pt(r, i + 1)}A${r} ${r} 0 0 0 ${pt(r, i)}Z`;
-    if (on) { const [x, y] = pt(124, i + 0.5).split(' '); top.push(g('path', { class: 'pick', d: wedge(R0 - 2, 198) }), g('path', { class: 'tab', d: wedge(113, R0 - 1) }), g('text', { class: 'tabtext', x, y }, String(i).padStart(2, '0'))); }
-    if (k >= 0) { const hit = g('path', { class: 'hit', d: `M${pt(R0 - 20, i)}L${pt(199, i)}A199 199 0 0 1 ${pt(199, i + 1)}L${pt(R0 - 20, i + 1)}Z` }); hit.append(g('title', {}, `${String(i).padStart(2, '0')}:00 ${WORD[lv]}`)); hit.onclick = () => { pick = k; render(); }; out.push(hit); }
+    if (on) { const [x, y] = pt(124, i + 0.5).split(' '); top.push(g('path', { class: 'pick', d: wedge(R0 - 2, 198) }), g('path', { class: 'tab', d: wedge(113, R0 - 1) }), g('text', { class: 'tabtext', x, y }, String(i).padStart(2, '0')));
+      const knob = g('g', { class: 'knob', transform: `rotate(${(i + 0.5) * 15} 200 200)` }); knob.append(g('circle', { cx: 200, cy: 0, r: 16 }), g('path', { d: 'M196 -5l-5 5l5 5M204 -5l5 5l-5 5' })); top.push(knob); }
   }
   if (sr && ss && clock(ss, wx.tz) > clock(sr, wx.tz)) out.push(g('path', { class: 'day', d: arc(92, clock(sr, wx.tz), clock(ss, wx.tz)) }));
   const has = Number.isFinite(n?.gust), v = val(n), t = Number.isFinite(v) ? speed(v, $('unit').value).split(' ') : null;
-  out.push(g('text', { class: 'lab', x: 200, y: 150 }, n && !has ? 'Wind' : 'Gusts'), g('text', { class: 'big', x: 200, y: 200 }, t ? t[0] : '--'), g('text', { class: 'lab', x: 200, y: 246 }, t ? t[1] : spot && state.wx == null ? 'Scanning' : 'No data'));
+  if (label) out.push(g('text', { class: 'clock', x: 200, y: 149 }, label[0]), g('text', { class: 'lab', x: 200, y: 179 }, label[1]), g('path', { class: 'rule', d: 'M170 197h60' }));
+  const num = g('text', { class: 'big', x: 200, y: label ? 223 : 200 }, t ? t[0] : label ? 'No data' : '--'); if (t) num.append(g('tspan', { class: 'unit', dx: 5 }, t[1]));
+  out.push(num, g('text', { class: 'lab', x: 200, y: 252 }, n ? (has ? 'Gusts' : 'Wind') : spot && state.wx == null ? 'Scanning' : 'No data'));
   if (Number.isFinite(n?.dir)) out.push(g('path', { class: 'needle', d: 'M200 128l-7 -15l7 4l7 -4z', transform: `rotate(${n.dir} 200 200)` })); // sits where the wind comes from, pointing downwind
-  $('dial').replaceChildren(...out.filter((e) => !e.matches('.hit')), ...top, ...out.filter((e) => e.matches('.hit')));
+  $('dial').replaceChildren(...out, ...top);
 }
 
 function openDay(i) { // start at the day's best period, or else at its first least-bad daylight hour
@@ -189,11 +191,7 @@ function render() {
     const dayName = (t) => (date(t) === date(nowT) ? 'today' : days[0] && date(t) === date(days[0].t) ? 'tomorrow' : new Date(t * 1000).toLocaleDateString('en-GB', { weekday: 'long', timeZone: wx.tz }));
     when = live ? '' : T(n.t) + (dayName(n.t) === 'today' ? '' : ' ' + dayName(n.t));
     $('hour').max = hs.length - 1; $('hour').value = pick; $('hour').setAttribute('aria-valuetext', when || 'Now');
-    const zone = wx.tz === 'UTC' ? ' UTC' : '';
-    $('time').style.setProperty('--p', pick / (hs.length - 1 || 1)); $('time').style.setProperty('--n', hs.length - 1 || 1);
-    $('bubble').replaceChildren(el('b', T(live ? nowT : n.t) + zone), el('span', live ? 'now' : dayName(n.t)));
-    $('track').replaceChildren(...hs.map((h, i) => el('i', null, h.level + (i === pick ? ' sel' : ''))));
-    $('scale').replaceChildren(...hs.flatMap((h, i) => { if (Math.floor(clock(h.t, wx.tz)) % 6) return []; const e = el('span', T(h.t)); e.style.setProperty('--k', i / (hs.length - 1 || 1)); return e; }));
+    const zone = wx.tz === 'UTC' ? ', UTC' : '';
     const list = [...assessWeather(n, o).reasons]; if (n.kp == null) list.push({ level: 'unknown', text: 'Geomagnetic (GPS) data is unavailable' });
     wl = worst(list.map((r) => r.level)); pill('wxlevel', wl); reasons('wxreasons', list, 'Everything is within safe limits for your drone');
     const x = (v, u, d = 0) => (Number.isFinite(v) ? v.toFixed(d) + u : 'No data'), W = (v) => (Number.isFinite(v) ? speed(v, o.unit) : 'No data');
@@ -204,11 +202,11 @@ function render() {
     fill('tiles', [['Gust margin', Number.isFinite(n.gust) ? (n.gust < LIMIT ? speed(LIMIT - n.gust, o.unit) : 'None') : 'No data'], ['Rain', x(n.precip, ' mm', 1)], ['Visibility', x(n.vis == null ? NaN : n.vis / 1000, ' km')], ['Cloud', x(n.cloud, '%')], ['Kp index', x(n.kp ?? NaN, '', 1)], ['Sunset', wx.daily?.sunset?.[i] ? T(wx.daily.sunset[i]) : 'None']]);
     const win = flightWindows(hs); $('windows').replaceChildren(...(win.length ? ['Best weather: ', el('b', win.map((w) => `${T(w.start)}–${T(w.end)}`).join(', ')), wx.tz === 'UTC' ? ' UTC' : ' local time'] : [n.backup ? 'The backup forecast cannot confirm clear hours.' : `No fully clear weather window ${day ? 'on this day' : 'in the next 24 hours'}.`]));
     const span = day ? `on ${new Date(shown[0].t * 1000).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: wx.tz })}` : 'over the next 24 hours';
-    $('viewbar').hidden = !day; $('viewday').textContent = day ? span.slice(3) : '';
+    $('hint').hidden = store.get('dragged') === '1'; $('viewbar').hidden = !day; $('viewday').textContent = day ? span.slice(3) : '';
     $('hour').setAttribute('aria-label', `Time to check, ${span}`); $('dial').setAttribute('aria-label', `Gusts ${span}, with the drone's limit`);
     const sun = (k) => (day ? wx.daily?.[k]?.find((t) => date(t) === date(shown[0].t)) : wx.daily?.[k]?.[0]);
-    drawDial(hs, wx, n, sun('sunrise'), sun('sunset')); drawDays(wx, o, T, days);
-  } else { for (const id of ['corners', 'bubble', 'track', 'scale', 'windows']) $(id).replaceChildren(); $('days').hidden = $('viewbar').hidden = true; drawDial(null, null, null); pill('wxlevel', 'unknown'); reasons('wxreasons', [{ level: 'unknown', text: wx === false ? 'Weather could not be loaded. Do not rely on this check.' : spot ? 'Loading weather…' : 'Waiting for a location' }]); }
+    drawDial(hs, wx, n, sun('sunrise'), sun('sunset'), [T(live ? nowT : n.t), (live ? 'now' : dayName(n.t)) + zone]); drawDays(wx, o, T, days);
+  } else { for (const id of ['corners', 'windows']) $(id).replaceChildren(); $('days').hidden = $('viewbar').hidden = true; drawDial(null, null, null); pill('wxlevel', 'unknown'); reasons('wxreasons', [{ level: 'unknown', text: wx === false ? 'Weather could not be loaded. Do not rely on this check.' : spot ? 'Loading weather…' : 'Waiting for a location' }]); }
 
   const list = [...new Map((air || []).map((r) => [r.text, r])).values()], failed = (sources || []).filter((s) => !s.ok && !/Open-Meteo|MET Norway|NOAA|^Country/.test(s.label));
   if (!spot) list.push({ level: 'unknown', text: 'Waiting for a location' });
@@ -263,7 +261,28 @@ $('unit').value = store.get('unit') || 'kmh'; $('unit').onchange = () => { store
 const bright = () => document.documentElement.classList.toggle('bright', $('bright').checked);
 $('bright').checked = store.get('bright') === '1'; bright(); $('bright').onchange = () => { store.set('bright', $('bright').checked ? '1' : ''); bright(); };
 $('back').onclick = () => openDay(0);
-$('hour').oninput = () => { pick = +$('hour').value; render(); };
+$('hour').oninput = () => { pick = +$('hour').value; render(); }; // hidden, for keyboards and screen readers
+
+// Drag the marker round the dial. A touch that starts anywhere else still scrolls the page, and a tap jumps to that hour.
+const pad = $('pad'); let drag = null, dragged = false;
+const at = (e) => { const b = $('dial').getBoundingClientRect(), x = ((e.clientX - b.left) / b.width) * 400 - 200, y = ((e.clientY - b.top) / b.height) * 400 - 200; return { r: Math.hypot(x, y), h: ((Math.atan2(x, -y) / (2 * Math.PI)) * 24 + 24) % 24 }; };
+const turn = (a, b) => ((a - b + 36) % 24) - 12; // shortest way round, in hours
+const first = () => Math.floor(clock((day ? state.days[day - 1].hours : state.wx.hours)[0].t, state.wx.tz));
+const onMarker = (p) => state.wx && p.r > 92 && Math.abs(turn(p.h, first() + pick + 0.5)) < 1.6;
+const choose = (pos) => { const k = Math.min(+$('hour').max, Math.max(0, Math.floor(pos))); if (k !== pick) { pick = k; render(); } };
+const jump = (p) => { let k = (p.h - first() + 24) % 24; const max = +$('hour').max + 1; if (k >= max) k = k - max < 24 - k ? max - 0.5 : 0; choose(k); return k; };
+pad.addEventListener('touchstart', (e) => { if (e.touches.length === 1 && onMarker(at(e.touches[0]))) e.preventDefault(); }, { passive: false });
+pad.onpointerdown = (e) => {
+  dragged = false; const p = at(e), grab = onMarker(p); if (!state.wx || p.r < 92 || e.button || !(grab || e.pointerType === 'mouse')) return;
+  drag = { h: p.h, pos: grab ? pick + 0.5 : jump(p) }; dragged = true; pad.setPointerCapture(e.pointerId); pad.classList.add('held');
+};
+pad.onpointermove = (e) => {
+  const p = at(e); if (!drag) { pad.style.cursor = state.wx && p.r > 92 ? 'grab' : ''; return; }
+  if (p.r < 25) return; // the angle means nothing near the centre
+  drag.pos += turn(p.h, drag.h); drag.h = p.h; choose(drag.pos); // keeps counting past the ends, so it never skips from the last hour to the first
+};
+pad.onpointerup = pad.onpointercancel = () => { if (drag) { store.set('dragged', '1'); $('hint').hidden = true; } drag = null; pad.classList.remove('held'); };
+pad.onclick = (e) => { const p = at(e); if (!dragged && state.wx && p.r > 92) jump(p); };
 const recent = () => { try { return JSON.parse(store.get('recent')) || []; } catch { return []; } };
 function places() { $('places').replaceChildren(...recent().map((p) => { const b = el('button', p.name); b.onclick = () => check(p.lat, p.lon, p.name, true, undefined, undefined, p.tz); return b; })); }
 function remember(p) { store.set('recent', JSON.stringify([p, ...recent().filter((r) => r.name !== p.name)].slice(0, 8))); places(); }

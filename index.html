@@ -14,8 +14,9 @@
 <section id="hero" class="unknown"><div aria-live="polite"><p id="place">No location yet</p><h1 id="headline">Where are you flying?</h1><p id="sub">Use your location, search anywhere in the world, or tap the map.</p></div>
 <div id="get" hidden><button id="getbtn" type="button"></button><p id="getinfo" class="small" role="status"></p></div>
 <div id="viewbar" hidden><b id="viewday"></b><button id="back" type="button">Back to now</button></div>
-<div id="scope"><svg id="dial" viewBox="0 0 400 400" role="img" aria-label="Gusts over the next 24 hours, with the drone's limit"></svg><dl id="corners"></dl></div>
-<div id="time"><output id="bubble" for="hour"></output><div id="track" aria-hidden="true"></div><input id="hour" type="range" min="0" max="23" value="0" disabled aria-label="Time to check, over the next 24 hours"><div id="scale" aria-hidden="true"></div></div>
+<input id="hour" type="range" min="0" max="23" value="0" disabled aria-label="Time to check, over the next 24 hours">
+<div id="scope"><svg id="dial" viewBox="0 0 400 400" role="img" aria-label="Gusts over the next 24 hours, with the drone's limit"></svg><div id="pad" aria-hidden="true"></div></div>
+<p id="hint" hidden>Drag the marker around the dial to change the time</p><dl id="corners"></dl>
 <p id="windows"></p><div id="days" hidden></div></section>
 <section><h2>Weather <span id="wxlevel" class="pill"></span></h2><ul id="wxreasons" class="reasons"></ul><dl id="tiles"></dl></section>
 </div><div class="col">
