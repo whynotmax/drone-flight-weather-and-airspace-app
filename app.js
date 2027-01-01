@@ -1,0 +1,272 @@
+import { assessWeather, flightWindows, kpAt, assessOsm, assessAirports, airRadius, zonesNear, findCountry, rateFrance, rateSwiss, rateSpain, classifyAip, inGeometry, distanceToLine, speed, worst } from './logic.js';
+import * as S from './sources.js';
+import { countryInfo } from './countries.js';
+import * as P from './packs.js';
+const $ = (id) => document.getElementById(id);
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+const WORD = { ok: 'Good', caution: 'Caution', no: "Don't fly", unknown: 'Incomplete' };
+const COL = { no: '#ff4f5e', caution: '#ffb547' };
+const store = { get: (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
+let spot = null, run = 0, state = {}, pick = 0;
+const opts = () => ({ plus: $('plus').checked, unit: $('unit').value, country: state.country });
+
+const map = L.map('map', { scrollWheelZoom: false }).setView([25, 12], 2);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, className: 'base', attribution: '© OpenStreetMap contributors' }).addTo(map);
+const overlay = L.layerGroup().addTo(map), me = L.marker([0, 0], { interactive: false, keyboard: false, icon: L.divIcon({ className: 'reticle', iconSize: [64, 64], html: '<svg viewBox="0 0 64 64"><path d="M8 20V8h12M44 8h12v12M56 44v12H44M20 56H8V44M32 2v14M32 48v14M2 32h14M48 32h14"/><circle cx="32" cy="32" r="3.5"/></svg>' }) });
+L.control.scale({ imperial: false }).addTo(map);
+map.on('click', (e) => check(e.latlng.lat, e.latlng.wrap().lng, 'Spot on the map', false));
+
+function pill(id, level) { $(id).className = 'pill ' + level; $(id).textContent = WORD[level]; }
+function reasons(id, list, okText) {
+  const order = { no: 0, caution: 1, unknown: 2, ok: 3 };
+  const rows = list.length ? [...list].sort((a, b) => order[a.level] - order[b.level]) : [{ level: 'ok', text: okText }];
+  $(id).replaceChildren(...rows.map((r) => el('li', r.text, r.level)));
+}
+const shape = (geometry, level, text) => { const n = el('span', text); L.geoJSON(geometry, { style: { color: COL[level], weight: 2, fillOpacity: 0.14 } }).bindTooltip(n, { sticky: true }).addTo(overlay); };
+
+const nameOf = (c) => { try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(c); } catch { return c; } };
+const day = (t) => new Date(t).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
+
+async function check(lat, lon, name, zoom = true, acc, force, tz) {
+  lat = +lat.toFixed(5); lon = +lon.toFixed(5);
+  const id = ++run; spot = { lat, lon, name, tz, at: Date.now() };
+  state = { wx: null, air: [], sources: [], pending: true, country: null, official: new Set(), needs: null }; pick = 0;
+  const live = () => id === run;
+  overlay.clearLayers(); me.setLatLng([lat, lon]).addTo(map); if (zoom) map.setView([lat, lon], 13);
+  $('place').textContent = `${name}${acc ? `, accurate to ${Math.round(acc)} m` : ''}`;
+  for (const x of ['wxreasons', 'tiles', 'airreasons', 'rules', 'links', 'sources']) $(x).replaceChildren();
+  $('windows').textContent = ''; $('country').textContent = ''; render();
+
+  const src = async (label, fn) => {
+    try { const v = await fn(); if (!live()) return null; state.sources.push({ label, ok: true }); return v; }
+    catch (e) { if (live()) state.sources.push({ label, ok: false }); return null; } finally { if (live()) render(); }
+  };
+  const faaCheck = () => Promise.all(S.FAA_LAYERS.map(async (layer) => {
+    const fs = await src(layer.label + ' (FAA)', () => S.faa(layer, lat, lon)); if (!fs) return;
+    for (const f of fs) {
+      const z = layer.rate(f.properties || {}); if (!z || !f.geometry) continue;
+      const g = f.geometry, hit = layer.radius ? distanceToLine([lon, lat], [g.coordinates]) <= layer.radius : inGeometry([lon, lat], g);
+      if (layer.radius) L.circle([g.coordinates[1], g.coordinates[0]], { radius: layer.radius, color: COL[z.level], weight: 1, fillOpacity: 0.06 }).bindTooltip(el('span', z.text)).addTo(overlay);
+      else shape(g, z.level, z.text);
+      if (hit) state.air.push(z);
+    }
+  }));
+  const wxP = Promise.all([src('Weather (Open-Meteo)', () => S.weather(lat, lon)).then((w) => w || (live() ? src('Backup weather (MET Norway)', () => S.backupWeather(lat, lon, tz || (name === 'Your location' ? Intl.DateTimeFormat().resolvedOptions().timeZone : 'UTC'))) : null)), src('Geomagnetic activity (NOAA)', S.kp)])
+    .then(([w, k]) => { if (live()) { state.wx = w ? buildWx(w, k) : false; render(); } return w; });
+  const p = [lon, lat], add = (...z) => { if (live()) state.air.push(...z.filter(Boolean)); };
+  const done = new Set();
+  const official = async (c) => { // the country's own zone service
+    if (done.has(c) || !live()) return; done.add(c);
+    if (S.MAP_LAYERS[c]) S.MAP_LAYERS[c](L).addTo(overlay);
+    const ok = (v) => { if (v && live()) state.official.add(c); return v || []; };
+    if (c === 'DE') { const w = await wxP; add(...ok(await src('Official zones, Germany (DIPUL)', () => S.germany(lat, lon, w?.elevation)))); }
+    if (c === 'FR') add(...ok(await src('Official zones, France (DGAC)', () => S.france(lat, lon))).map(rateFrance));
+    if (c === 'CH') add(...ok(await src('Official zones, Switzerland (FOCA)', () => S.swiss(lat, lon))).map((z) => rateSwiss(z, $('plus').checked)));
+    if (c === 'ES') {
+      const all = await Promise.all([1, 2, 3, 4].map((n, i) => src(`Official zones, Spain, set ${n} of 4 (ENAIRE)`, () => S.spain(i, lat, lon))));
+      if (all.every(Boolean)) ok(true); add(...all.flatMap((x) => x || []).map(rateSpain));
+    }
+    if (['US', 'PR', 'VI', 'GU'].includes(c)) { await faaCheck(); if (live() && state.sources.some((x) => x.ok && x.label.startsWith('Controlled airspace (FAA'))) state.official.add(c); }
+  };
+  const home = (async () => {
+    const c = force || await src('Country', async () => findCountry(p, await S.bundled('countries'))); if (!live()) return;
+    state.country = c; let pack = c ? await P.readPack(c) : null; if (!live()) return;
+    if (c && !pack) { state.needs = c; return; } // the person downloads it with one tap
+    if (pack && P.ZONES[c] && !(Date.now() - pack.zonesAt < 864e5)) { // official file: refresh once a day
+      state.loading = c; render(); const fresh = await src(`Official zones, ${nameOf(c)} (latest file)`, () => P.downloadPack(c)); if (!live()) return; state.loading = null;
+      if (fresh) { pack = fresh; countries(); }
+    }
+    render();
+    if (pack?.zones) {
+      const near = zonesNear(pack.zones, p), age = Date.now() - pack.zonesAt;
+      for (const z of near) { shape(z.geometry, z.level, z.text); }
+      const hit = new Map(near.filter((z) => inGeometry(p, z.geometry)).map((z) => [z.level + z.text, { level: z.level, text: z.text }])); add(...hit.values());
+      if (age < 30 * 864e5) state.official.add(c); else add({ level: 'unknown', text: `Official zones on this device are from ${day(pack.zonesAt)}. Update them under Countries` });
+      state.sources.push({ label: `Official zones, ${nameOf(c)}, saved ${day(pack.zonesAt)}`, ok: true });
+    }
+    const officialP = c ? official(c) : null;
+    if (pack) {
+      const near = pack.airports.filter((a) => Math.abs(a[2] - lat) < 0.35 && Math.abs(a[3] - lon) < 0.6);
+      await officialP; if (!live()) return; const known = state.official.has(c);
+      add(...assessAirports(p, near, c, known)); state.sources.push({ label: 'Airports and helipads (OurAirports)', ok: true });
+      if (!known) for (const a of near) { const level = a[1] !== 'H' && (c === 'ZA' || 'LM'.includes(a[1])) ? 'no' : 'caution';
+        L.circle([a[2], a[3]], { radius: a[1] === 'H' ? 500 : airRadius(a[1], c), color: COL[level], weight: 1, fillOpacity: 0.09 }).bindTooltip(el('span', a[0]), { sticky: true }).addTo(overlay); }
+    }
+    render();
+  })();
+  const osmP = (async () => {
+    const c = force || findCountry(p, await S.bundled('countries').catch(() => [])); if (c && !(await P.readPack(c).catch(() => null))) return; if (!live()) return;
+    const o = await src('Military sites, prisons, parks (OpenStreetMap)', () => S.osm(lat, lon)); await home; if (!live()) return;
+    if (state.country === 'ZA' && !o && lat < -33.88 && lat > -34.37 && lon > 18.29 && lon < 18.5) add({ level: 'caution', text: 'Table Mountain National Park covers much of this area and bans drones. Its boundary could not be checked' });
+    if (o?.country && o.country !== state.country && !force) return check(lat, lon, name, false, acc, o.country, tz); // near a border the detailed map knows better
+    if (!o) return;
+    add(...assessOsm(p, o.containing, o.features, { country: state.country, skipAir: !!state.country }));
+    for (const f of o.features) {
+      if (state.country && f.lines[0].length === 1) continue;
+      const ban = f.park && state.country === 'ZA', level = !ban && ['nature area', 'power plant', 'helipad'].includes(f.kind) ? 'caution' : 'no', text = `${f.name || 'Unnamed'} (${f.kind})`;
+      for (const l of f.lines) {
+        if (l.length === 1) L.circle([l[0][1], l[0][0]], { radius: f.kind === 'helipad' ? 100 : 500, color: COL[level], weight: 2 }).bindTooltip(el('span', text)).addTo(overlay);
+        else shape(f.closed ? { type: 'Polygon', coordinates: [l] } : { type: 'LineString', coordinates: l }, level, text);
+      }
+    }
+  })();
+  const key = store.get('aip');
+  const aipP = key ? src('Controlled airspace (OpenAIP)', () => S.openAip(lat, lon, key)).then(async (items) => {
+    if (!items) return; const w = await wxP; if (!live()) return;
+    for (const a of items) { const c = classifyAip(a, w?.elevation); if (!c) continue; shape(c.geometry, c.level, c.text); if (inGeometry([lon, lat], c.geometry)) state.air.push(c); }
+  }) : null;
+  await Promise.allSettled([wxP, home, osmP, aipP]); if (!live()) return;
+  state.pending = false; render();
+}
+
+function buildWx(w, kp) {
+  const at = (o, i) => { const g = (k) => (i == null ? o[k] : o[k]?.[i]); return { t: g('time'), temp: g('temperature_2m'), dew: g('dew_point_2m'), wind: g('wind_speed_10m'), wind120: g('wind_speed_120m'),
+    dir: g('wind_direction_10m'), gust: g('wind_gusts_10m'), precip: g('precipitation'), pop: g('precipitation_probability'), vis: g('visibility'), code: g('weather_code'), cape: g('cape'),
+    cloud: g('cloud_cover'), backup: w.backup, isDay: g('is_day'), elevation: w.elevation, kp: kp ? kpAt(kp, g('time')) : null }; };
+  const now = at(w.current), t0 = Date.now() / 1000 - 3600;
+  const hours = w.hourly.time.map((_, i) => at(w.hourly, i)).filter((h) => h.t > t0).slice(0, 24);
+  return { now, hours, tz: w.timezone, daily: w.daily };
+}
+
+// The dial is a 24-hour clock, midnight on top. Bars show gusts hour by hour; the dashed ring is the drone's limit.
+const pt = (r, h) => { const a = (h / 24) * 2 * Math.PI - Math.PI / 2; return [200 + r * Math.cos(a), 200 + r * Math.sin(a)].map((n) => n.toFixed(1)).join(' '); };
+const arc = (r, a, b) => `M${pt(r, a)}A${r} ${r} 0 ${b - a > 12 ? 1 : 0} 1 ${pt(r, b)}`;
+const R0 = 136, RL = 180, LIMIT = 10.7; // inner radius, radius of the limit ring, m/s
+function clock(t, tz) { const [h, m] = new Date(t * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: tz }).split(':').map(Number); return h + m / 60; }
+function drawDial(hs, wx, n) {
+  const g = (k, a, body) => { const e = document.createElementNS('http://www.w3.org/2000/svg', k); for (const x in a) e.setAttribute(x, a[x]); if (body != null) e.textContent = body; return e; }, out = [];
+  const val = (h) => (Number.isFinite(h?.gust) ? h.gust : h?.wind);
+  out.push(g('circle', { class: 'face', cx: 200, cy: 200, r: R0 - 6 }), g('circle', { class: 'limit', cx: 200, cy: 200, r: RL }), g('circle', { class: 'rim', cx: 200, cy: 200, r: 92 }));
+  for (let i = 0; i < 96; i++) out.push(g('path', { class: i % 4 ? 'tick' : 'tick hour', d: `M${pt(R0 - 8, i / 4)}L${pt(R0 - (i % 24 ? i % 4 ? 12 : 16 : 20), i / 4)}` }));
+  for (let i = 0; i < 24; i++) {
+    const k = hs ? hs.findIndex((h) => Math.floor(clock(h.t, wx.tz)) === i) : -1, h = hs?.[k], on = k >= 0 && k === pick, lv = h ? h.level : 'idle';
+    const next = hs?.[k + 1], a = val(h), b = Number.isFinite(val(next)) ? val(next) : a; let d = '';
+    for (let j = 0; j < 4; j++) { const v = Number.isFinite(a) ? a + ((b - a) * j) / 4 : 0, x = i + (j + 0.5) / 4; d += `M${pt(R0, x)}L${pt(Math.min(198, R0 + 5 + (v / LIMIT) * (RL - R0 - 5)), x)}`; }
+    out.push(g('path', { class: `bar ${lv}${on ? ' sel' : ''}`, d }));
+    if (on) out.push(g('path', { class: 'pick', d: `M${pt(R0 - 3, i)}A${R0 - 3} ${R0 - 3} 0 0 1 ${pt(R0 - 3, i + 1)}` }));
+    if (!(i % 6)) { const [x, y] = pt(106, i).split(' '); out.push(g('text', { class: 'mark', x, y }, String(i).padStart(2, '0'))); }
+    if (k >= 0) { const hit = g('path', { class: 'hit', d: `M${pt(R0 - 20, i)}L${pt(199, i)}A199 199 0 0 1 ${pt(199, i + 1)}L${pt(R0 - 20, i + 1)}Z` }); hit.append(g('title', {}, `${String(i).padStart(2, '0')}:00 ${WORD[lv]}`)); hit.onclick = () => { pick = k; render(); }; out.push(hit); }
+  }
+  const sr = wx?.daily?.sunrise?.[0], ss = wx?.daily?.sunset?.[0];
+  if (sr && ss && clock(ss, wx.tz) > clock(sr, wx.tz)) out.push(g('path', { class: 'day', d: arc(92, clock(sr, wx.tz), clock(ss, wx.tz)) }));
+  const has = Number.isFinite(n?.gust), v = val(n), t = Number.isFinite(v) ? speed(v, $('unit').value).split(' ') : null;
+  out.push(g('text', { class: 'lab', x: 200, y: 150 }, n && !has ? 'Wind' : 'Gusts'), g('text', { class: 'big', x: 200, y: 200 }, t ? t[0] : '--'), g('text', { class: 'lab', x: 200, y: 246 }, t ? t[1] : spot && state.wx == null ? 'Scanning' : 'No data'));
+  if (Number.isFinite(n?.dir)) out.push(g('path', { class: 'needle', d: 'M200 128l-7 -15l7 4l7 -4z', transform: `rotate(${n.dir} 200 200)` })); // sits where the wind comes from, pointing downwind
+  $('dial').replaceChildren(...out);
+}
+
+function render() {
+  const o = opts(), { wx, pending, air, sources } = state;
+  let wl = 'unknown', when = '';
+  $('hour').disabled = !wx;
+  if (wx) {
+    const T = (t) => new Date(t * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: wx.tz });
+    const hs = wx.hours.map((h, i) => ({ ...h, ...assessWeather(i ? h : { ...wx.now, t: h.t }, o) })), n = pick ? wx.hours[pick] : wx.now;
+    when = pick ? T(n.t) : ''; $('hour').max = hs.length - 1; $('hour').value = pick; $('hour').setAttribute('aria-valuetext', when || 'Now');
+    $('hourlabel').textContent = pick ? `Showing ${when}` : 'Now. Slide to look ahead';
+    const list = [...assessWeather(n, o).reasons]; if (n.kp == null) list.push({ level: 'unknown', text: 'Geomagnetic (GPS) data is unavailable' });
+    wl = worst(list.map((r) => r.level)); pill('wxlevel', wl); reasons('wxreasons', list, 'Everything is within safe limits for your drone');
+    const x = (v, u, d = 0) => (Number.isFinite(v) ? v.toFixed(d) + u : 'No data'), W = (v) => (Number.isFinite(v) ? speed(v, o.unit) : 'No data');
+    const up = wx.daily?.sunset?.findIndex((s) => s > n.t) ?? -1, i = up < 0 ? 0 : up;
+    const from = Number.isFinite(n.dir) ? ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(n.dir / 45) % 8] : '';
+    const fill = (id, rows) => $(id).replaceChildren(...rows.map(([k, v]) => { const d = el('div'); d.append(el('dt', k), el('dd', v)); return d; }));
+    fill('corners', [[`Wind${from ? ' ' + from : ''}`, W(n.wind)], ['At 120 m', W(n.wind120)], ['Temperature', x(n.temp, ' °C')], ['Rain chance', x(n.pop, '%')]]);
+    fill('tiles', [['Gust margin', Number.isFinite(n.gust) ? (n.gust < LIMIT ? speed(LIMIT - n.gust, o.unit) : 'None') : 'No data'], ['Rain', x(n.precip, ' mm', 1)], ['Visibility', x(n.vis == null ? NaN : n.vis / 1000, ' km')], ['Cloud', x(n.cloud, '%')], ['Kp index', x(n.kp ?? NaN, '', 1)], ['Sunset', wx.daily?.sunset?.[i] ? T(wx.daily.sunset[i]) : 'None']]);
+    const win = flightWindows(hs); $('windows').replaceChildren(...(win.length ? ['Best weather: ', el('b', win.map((w) => `${T(w.start)}–${T(w.end)}`).join(', ')), wx.tz === 'UTC' ? ' UTC' : ' local time'] : [n.backup ? 'The backup forecast cannot confirm clear hours.' : 'No fully clear weather window in the next 24 hours.']));
+    drawDial(hs, wx, n);
+  } else { $('corners').replaceChildren(); drawDial(null, null, null); pill('wxlevel', 'unknown'); reasons('wxreasons', [{ level: 'unknown', text: wx === false ? 'Weather could not be loaded. Do not rely on this check.' : spot ? 'Loading weather…' : 'Waiting for a location' }]); }
+
+  const list = [...new Map((air || []).map((r) => [r.text, r])).values()], failed = (sources || []).filter((s) => !s.ok && !/Open-Meteo|MET Norway|NOAA|^Country/.test(s.label));
+  if (!spot) list.push({ level: 'unknown', text: 'Waiting for a location' });
+  else if (pending) list.push({ level: 'unknown', text: 'Checking airspace…' });
+  if (failed.length) list.push({ level: 'unknown', text: `Not checked, no response: ${failed.map((f) => f.label).join(', ')}` });
+  const controlled = state.official?.has(state.country) || sources?.some((s) => s.ok && /OpenAIP/.test(s.label));
+  if (state.needs) list.push({ level: 'unknown', text: `Download ${nameOf(state.needs)} to check airports, no-fly zones and rules` });
+  else if (spot && !pending && !controlled) list.push({ level: 'unknown', text: 'Controlled airspace is not fully checked here. Confirm with the links under Local rules, or add a free OpenAIP key in Settings' });
+  const imp = P.IMPORT[state.country]; $('zonefile').hidden = !imp || state.needs; if (imp) { $('zoneinfo').textContent = state.official.has(state.country) ? 'Your official zone file is loaded. Add a newer one any time.' : `${nameOf(state.country)} publishes official zones but not for other apps to load. Download the zone file (ED-269 JSON) from the authority, then add it here.`; $('zonelink').href = imp[1]; $('zonelink').textContent = `Open ${imp[0]}`; }
+  const info = state.country && !state.needs ? countryInfo(state.country, o.plus) : null;
+  if (info?.importRisk) list.push({ level: 'no', text: 'Drones may be banned in this country. See Rules below' });
+  const al = worst(list.map((r) => r.level)); pill('airlevel', al); reasons('airreasons', list, 'No restriction found in the sources checked. Confirm with the links under Local rules');
+  $('sources').replaceChildren(...(sources || []).map((s) => el('li', `${s.label}: ${s.ok ? 'checked' : 'failed'}`)));
+  if (info) {
+    $('country').textContent = `in ${nameOf(state.country)}`; $('rules').replaceChildren(...info.rules.map((r) => el('li', r)));
+    $('links').replaceChildren(...info.links.map(([t, u]) => { const a = el('a', t); a.href = u; a.target = '_blank'; a.rel = 'noopener'; return a; }));
+  } else if (spot && !pending && !state.needs) $('rules').replaceChildren(el('li', 'Country could not be detected. Look up the local aviation authority before flying.'));
+  $('scope').classList.toggle('scan', !!spot && (!!pending || !!state.loading));
+  $('fix').textContent = spot ? `${Math.abs(spot.lat).toFixed(4)}° ${spot.lat < 0 ? 'S' : 'N'}  ${Math.abs(spot.lon).toFixed(4)}° ${spot.lon < 0 ? 'W' : 'E'}` : 'No position';
+  if (!spot) return;
+  const total = worst([wl, al]); $('hero').className = pending && total !== 'no' ? 'unknown' : total;
+  $('headline').textContent = total === 'no' ? (when ? `Don't fly at ${when}` : "Don't fly here now") : pending ? 'Checking…' : { ok: 'Good to fly', caution: 'Fly with caution', unknown: 'Not fully checked' }[total] + (when ? ` at ${when}` : '');
+  $('sub').textContent = `Weather: ${WORD[wl]}. Airspace: ${WORD[al]}.`;
+  const need = state.needs; $('get').hidden = !need; document.querySelectorAll('.needs').forEach((e) => { e.hidden = !!need; });
+  if (state.loading) { $('headline').textContent = 'Checking…'; $('sub').textContent = `Getting the latest official zones for ${nameOf(state.loading)}…`; }
+  if (need) {
+    $('hero').className = 'unknown'; $('headline').textContent = `${nameOf(need)} isn't on your device yet`; $('sub').textContent = `Weather: ${WORD[wl]}. Download the country to check where you can fly.`;
+    if (!busy) { $('getbtn').textContent = `Download ${nameOf(need)}`; $('getinfo').textContent = [P.LIVE.includes(need) ? 'Official no-fly zones' : 'Airports and sensitive sites (no official zone feed yet)', 'local rules', 'links to the authority'].join(', ') + '.'; }
+  }
+}
+
+function locate() {
+  if (!navigator.geolocation) return say('Location is not supported in this browser. Search for a place instead.');
+  if (!spot) { $('headline').textContent = 'Finding you…'; $('sub').textContent = 'Allow location access if asked.'; }
+  const before = run;
+  navigator.geolocation.getCurrentPosition((p) => { if (run === before) check(p.coords.latitude, p.coords.longitude, 'Your location', true, p.coords.accuracy); },
+    (e) => { if (run === before) say(e.code === 1 ? 'Location is blocked. Allow it in your browser settings, or search for a place.' : 'Could not get your location. Try again outdoors, or search for a place.'); },
+    { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+}
+function say(t) { if (!spot) $('headline').textContent = 'Where are you flying?'; $('sub').textContent = t; }
+$('locate').onclick = locate;
+$('search').onsubmit = async (e) => {
+  e.preventDefault(); const q = $('q').value.trim(), box = $('results'); if (!q) return; box.hidden = false;
+  try {
+    const r = await S.searchPlace(q);
+    box.replaceChildren(...(r.length ? r.map((p) => { const b = el('button', [p.name, p.admin1, p.country].filter(Boolean).join(', ')); b.onclick = () => { box.hidden = true; $('q').value = ''; $('q').blur(); remember({ name: p.name, lat: p.latitude, lon: p.longitude, tz: p.timezone }); check(p.latitude, p.longitude, p.name, true, undefined, undefined, p.timezone); }; const li = el('li'); li.append(b); return li; }) : [el('p', 'No place found. Try another spelling.')]));
+  } catch { box.replaceChildren(el('p', 'Search did not respond. Tap the map instead.')); }
+};
+const again = () => { if (spot) check(spot.lat, spot.lon, spot.name, false, undefined, undefined, spot.tz); };
+$('plus').checked = store.get('plus') === '1'; $('plus').onchange = () => { store.set('plus', $('plus').checked ? '1' : ''); again(); };
+$('unit').value = store.get('unit') || 'kmh'; $('unit').onchange = () => { store.set('unit', $('unit').value); render(); };
+const bright = () => document.documentElement.classList.toggle('bright', $('bright').checked);
+$('bright').checked = store.get('bright') === '1'; bright(); $('bright').onchange = () => { store.set('bright', $('bright').checked ? '1' : ''); bright(); };
+$('hour').oninput = () => { pick = +$('hour').value; render(); };
+const recent = () => { try { return JSON.parse(store.get('recent')) || []; } catch { return []; } };
+function places() { $('places').replaceChildren(...recent().map((p) => { const b = el('button', p.name); b.onclick = () => check(p.lat, p.lon, p.name, true, undefined, undefined, p.tz); return b; })); }
+function remember(p) { store.set('recent', JSON.stringify([p, ...recent().filter((r) => r.name !== p.name)].slice(0, 8))); places(); }
+places();
+
+// On wide screens the country list fills the left column; on phones it stays below the rules.
+const wide = matchMedia('(min-width:940px)'), cols = document.querySelectorAll('.col'), lib = $('library');
+const arrange = () => (wide.matches ? cols[0].append(lib) : cols[1].insertBefore(lib, cols[1].lastElementChild)); wide.onchange = arrange; arrange();
+
+let busy = false;
+async function get(c, btn, note) { // download or update one country
+  if (busy) return; busy = true; const label = btn.textContent; btn.disabled = true; btn.textContent = 'Downloading…'; let ok = false;
+  try { await P.downloadPack(c); ok = true; } catch { note.textContent = `${nameOf(c)} could not be downloaded. Check your connection and try again.`; }
+  btn.disabled = false; btn.textContent = label; busy = false;
+  if (ok) { await countries(); note.textContent = `${nameOf(c)} is ready.`; if (state.country === c) again(); }
+}
+$('getbtn').onclick = () => state.needs && get(state.needs, $('getbtn'), $('getinfo'));
+async function countries() {
+  const have = await P.listPacks(), byName = (a, b) => nameOf(a).localeCompare(nameOf(b));
+  $('packs').replaceChildren(...await Promise.all([...have].sort(byName).map(async (c) => {
+    const pack = await P.readPack(c), li = el('li'), t = el('div'), starter = P.STARTERS.includes(c);
+    t.append(el('b', nameOf(c)), el('span', P.LIVE.includes(c) ? 'Official zones, checked live' : pack?.zonesAt ? `Official zones from ${day(pack.zonesAt)}` : P.ZONES[c] ? 'Official zones load on first use' : 'Airports, sensitive sites and rules')); li.append(t);
+    if (P.ZONES[c]) { const b = el('button', 'Update'); b.onclick = () => get(c, b, $('packnote')); li.append(b); }
+    if (!starter) { const b = el('button', 'Remove'); b.setAttribute('aria-label', `Remove ${nameOf(c)}`); b.onclick = async () => { await P.removePack(c); await countries(); if (state.country === c) again(); }; li.append(b); }
+    return li;
+  })));
+  const all = await S.bundled('countries').catch(() => []);
+  $('more').replaceChildren(new Option('Choose a country', ''), ...all.map((x) => x[0]).filter((c) => !have.includes(c)).sort(byName).map((c) => new Option(nameOf(c), c)));
+}
+countries();
+$('add').onclick = () => { const c = $('more').value; if (c) get(c, $('add'), $('packnote')); };
+$('file').onchange = async () => {
+  const f = $('file').files[0], c = state.country; if (!f || !c) return;
+  try { await P.importZones(c, JSON.parse(await f.text())); await countries(); again(); } catch { $('zoneinfo').textContent = 'That file could not be read. It should be the ED-269 JSON or GeoJSON zone file.'; }
+  $('file').value = '';
+};
+$('aip').value = store.get('aip'); $('save').onclick = () => { store.set('aip', $('aip').value.trim()); again(); };
+document.addEventListener('click', (e) => { if (!e.target.closest('header')) $('results').hidden = true; });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && spot && Date.now() - spot.at > 600000) spot.name === 'Your location' ? locate() : check(spot.lat, spot.lon, spot.name, false, undefined, undefined, spot.tz); });
+render(); locate();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

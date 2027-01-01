@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Drone Check</title><meta name="description" content="Weather and airspace check for the DJI Mini 4 Pro">
+<meta name="theme-color" content="#07090b"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
+<link rel="preload" href="vendor/saira.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="vendor/leaflet.css"><link rel="stylesheet" href="style.css"></head><body>
+<header><strong><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8l8 8M16 8l-8 8"/><circle cx="5.5" cy="5.5" r="3.5"/><circle cx="18.5" cy="5.5" r="3.5"/><circle cx="5.5" cy="18.5" r="3.5"/><circle cx="18.5" cy="18.5" r="3.5"/></svg><span>Drone Check</span></strong>
+<form id="search" role="search"><input id="q" type="search" placeholder="Search a place" aria-label="Search a place" autocomplete="off" enterkeyhint="search"></form>
+<button id="locate" type="button" aria-label="Use my location" title="Use my location"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="1.6" class="dot"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
+<ul id="results" hidden></ul></header>
+<nav id="places" aria-label="Recent places"></nav>
+<main>
+<div class="col">
+<section id="hero" class="unknown"><div aria-live="polite"><p id="place">No location yet</p><h1 id="headline">Where are you flying?</h1><p id="sub">Use your location, search anywhere in the world, or tap the map.</p></div>
+<div id="get" hidden><button id="getbtn" type="button"></button><p id="getinfo" class="small" role="status"></p></div>
+<div id="scope"><svg id="dial" viewBox="0 0 400 400" role="img" aria-label="Gusts over the next 24 hours, with the drone's limit"></svg><dl id="corners"></dl></div>
+<label for="hour" id="hourlabel">Slide to look ahead</label><input id="hour" type="range" min="0" max="23" value="0" disabled>
+<p id="windows"></p></section>
+<section><h2>Weather <span id="wxlevel" class="pill"></span></h2><ul id="wxreasons" class="reasons"></ul><dl id="tiles"></dl></section>
+</div><div class="col">
+<section class="mapcard"><div class="mapbox"><div id="map"></div><p id="fix"></p></div><div class="pad"><h2>Airspace <span id="airlevel" class="pill"></span></h2><p class="legend"><i class="no"></i>Don't fly <i class="caution"></i>Check first <span>Tap the map to test another spot.</span></p><ul id="airreasons" class="reasons"></ul>
+<div id="zonefile" hidden><p id="zoneinfo"></p><div class="acts"><a id="zonelink" target="_blank" rel="noopener"></a><label class="btn">Add zone file<input id="file" type="file" accept=".json,.geojson,application/json"></label></div></div>
+<details><summary>What was checked</summary><ul id="sources"></ul></details></div></section>
+<section class="needs"><h2>Local rules <span id="country"></span></h2><ul id="rules"></ul><div id="links"></div></section>
+<section id="library"><h2>Countries</h2><p class="small">Saved on this device. Add one before you travel, or when the app asks.</p><ul id="packs"></ul><div class="key"><select id="more" aria-label="Country to download"></select><button id="add" type="button">Download</button></div><p id="packnote" class="small" role="status"></p></section>
+<section><details id="settings"><summary>Settings</summary>
+<label class="row">Wind speed in<select id="unit"><option value="kmh">km/h</option><option value="ms">m/s</option></select></label>
+<label class="row">Plus battery fitted (over 249 g)<input type="checkbox" id="plus" role="switch"></label>
+<label class="row">Bright screen for sunlight<input type="checkbox" id="bright" role="switch"></label>
+<label for="aip">OpenAIP key, for controlled airspace in other countries</label><div class="key"><input id="aip" type="password" autocomplete="off" placeholder="Free key from openaip.net"><button id="save" type="button">Save</button></div><p class="small">Stored only on this device.</p></details></section>
+</div></main>
+<footer class="small">For planning only. This is not permission to fly, and temporary restrictions may be missing. Weather by <a href="https://open-meteo.com/">Open-Meteo</a> (CC BY 4.0) with MET Norway as backup, geomagnetic data by NOAA, map and sites © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, airports by OurAirports, Swedish zones by LFV (CC BY 4.0), Danish zones by Trafikstyrelsen.</footer>
+<script src="vendor/leaflet.js"></script><script type="module" src="app.js"></script></body></html>
